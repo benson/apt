@@ -7,10 +7,18 @@ const WEATHER_URL =
 
 const FALLBACK_SPOTIFY = {
   recent: [
-    { name: 'Thirteen', artist: 'RECON', album: 'Graves', art: 'https://i.scdn.co/image/ab67616d00001e02d6ade8d8025478989bc86129' },
-    { name: 'Armageddon', artist: 'RECON', album: 'Welcome To Viper City', art: 'https://i.scdn.co/image/ab67616d00001e023ba35fa9dccaf5664bf29408' },
-    { name: "Hate Bein' Sober", artist: 'Chief Keef, 50 Cent, Wiz Khalifa', album: 'Finally Rich', art: 'https://i.scdn.co/image/ab67616d00001e02a76616abf60ce17491e95891' },
-    { name: 'Kills', artist: 'Chief Keef', album: 'Dedication', art: 'https://i.scdn.co/image/ab67616d00001e020bf717f3a050a1cac9e1c888' },
+    { name: 'Rated R', artist: 'Queens of the Stone Age', url: 'https://open.spotify.com/album/05tJhGl52X4zGe0ySlcBk6' },
+    { name: 'Nuclear Winter: BurrBerry Blizzard', artist: 'Dj Smokey, Shaq France', url: 'https://open.spotify.com/album/6lc1KYiIl6f1SqvRqSJyn1' },
+    { name: 'Division Of Mind', artist: 'Division Of Mind', url: 'https://open.spotify.com/album/05AHNFTHpEsWL6Vk9tHVWc' },
+    { name: 'Spring Promo 2023', artist: 'Big Boy', url: 'https://open.spotify.com/album/2LKGwURhyFfTyva25KDTxs' },
+    { name: 'Love Songs EP', artist: 'Big Boy', url: 'https://open.spotify.com/album/2aGARenFpyOvB3NbTr8VIb' },
+  ],
+  onRepeat: [
+    { name: 'Nuclear Winter: BurrBerry Blizzard', artist: 'Dj Smokey, Shaq France', url: 'https://open.spotify.com/album/6lc1KYiIl6f1SqvRqSJyn1' },
+    { name: 'Watch Me Bleed', artist: 'Missing Link, Eyes Of The Lord', url: 'https://open.spotify.com/album/7IDAqL8ryhHr41J1SedRr7' },
+    { name: 'H2O (30th Anniversary)', artist: 'H2O', url: 'https://open.spotify.com/album/1thVP57X1MelVFS0kJl1ly' },
+    { name: 'Portraits', artist: 'For Today', url: 'https://open.spotify.com/album/6acKJsfBzgZS0Iv6rQkLnC' },
+    { name: 'Translating the Name', artist: 'Saosin', url: 'https://open.spotify.com/album/3Lfxp4dgtCBJN74rmo7tiE' },
   ],
 };
 
@@ -776,30 +784,119 @@ function createLiveTvController(device, tvMat) {
   const ctx = canvas.getContext('2d', { alpha: false });
 
   const MODES = ['spotify', 'league', 'fireplace', 'off'];
-  let modeIdx = 0; // Start on sleek Spotify Recent Listens OLED dashboard!
+  let modeIdx = 0; // Start on sleek Spotify Recent Listens & On Repeat OLED dashboard!
   let spotify = FALLBACK_SPOTIFY;
   let league = FALLBACK_LEAGUE;
   const artImgs = new Map();
+  const oembedRequested = new Set();
+
+  function parseHomepageSpotify(html) {
+    try {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const extract = (id) => {
+        const box = doc.getElementById(id);
+        if (!box) return [];
+        return [...box.querySelectorAll('a.album-wrap')].map((a) => {
+          const img = a.querySelector('img.album-icon');
+          const spans = a.querySelectorAll('.album-tip span');
+          const name = (spans[0] && spans[0].textContent.trim()) || (img && img.getAttribute('alt')) || '';
+          const artist = (spans[1] && spans[1].textContent.trim()) || '';
+          return {
+            name,
+            artist,
+            album: name,
+            url: a.getAttribute('href') || '',
+            art: (img && img.getAttribute('src')) || '',
+          };
+        }).filter((x) => x.name);
+      };
+      const recent = extract('spotify-recent');
+      const onRepeat = extract('spotify-top');
+      if (recent.length || onRepeat.length) {
+        return {
+          recent: recent.length ? recent : FALLBACK_SPOTIFY.recent,
+          onRepeat: onRepeat.length ? onRepeat : FALLBACK_SPOTIFY.onRepeat,
+        };
+      }
+    } catch { /* ignore parse errors */ }
+    return null;
+  }
+
+  async function fetchHomepageSpotify() {
+    for (const u of ['../', 'https://bensonperry.com/']) {
+      try {
+        const r = await fetch(u, { cache: 'no-store' });
+        if (!r.ok) continue;
+        const html = await r.text();
+        const parsed = parseHomepageSpotify(html);
+        if (parsed) return parsed;
+      } catch { /* try next */ }
+    }
+    return null;
+  }
+
+  function loadImageSafe(src, key, isHd = false) {
+    if (!src || !key) return;
+    const im = new Image();
+    if (!src.startsWith('data:')) im.crossOrigin = 'anonymous';
+    im.onload = () => {
+      const cur = artImgs.get(key);
+      if (!cur || isHd || im.naturalWidth > cur.naturalWidth) {
+        artImgs.set(key, im);
+      }
+    };
+    im.src = src;
+  }
 
   function preloadArt(list) {
     for (const item of list || []) {
-      if (!item.art || artImgs.has(item.art)) continue;
-      const im = new Image();
-      im.crossOrigin = 'anonymous';
-      im.onload = () => artImgs.set(item.art, im);
-      im.src = item.art;
+      const key = item.url || item.art || item.name;
+      if (item.art && !artImgs.has(key)) {
+        loadImageSafe(item.art, key, false);
+      }
+      if (item.url && item.url.includes('open.spotify.com/') && !oembedRequested.has(item.url)) {
+        oembedRequested.add(item.url);
+        fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(item.url)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data && data.thumbnail_url) {
+              loadImageSafe(data.thumbnail_url, key, true);
+            }
+          })
+          .catch(() => {});
+      }
     }
   }
 
+  function getArtForItem(item) {
+    if (!item) return null;
+    if (typeof item === 'string') return artImgs.get(item) || null;
+    return artImgs.get(item.url) || artImgs.get(item.art) || artImgs.get(item.name) || null;
+  }
+
+  function getAllSpotifyAlbums() {
+    const out = [];
+    const seen = new Set();
+    for (const item of [...(spotify.recent || []), ...(spotify.onRepeat || [])]) {
+      const k = item.url || `${item.name}|${item.artist}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(item);
+    }
+    return out;
+  }
+
   Promise.all([
-    fetchJsonWithFallback(['../spotify-history.json', 'https://bensonperry.com/spotify-history.json'], FALLBACK_SPOTIFY),
+    fetchHomepageSpotify(),
     fetchJsonWithFallback(['../league-history.json', 'https://bensonperry.com/league-history.json'], FALLBACK_LEAGUE),
   ]).then(([sp, lg]) => {
-    if (sp && Array.isArray(sp.recent) && sp.recent.length) spotify = sp;
+    if (sp) spotify = sp;
     if (lg && Array.isArray(lg.recent) && lg.recent.length) league = lg;
     preloadArt(spotify.recent);
+    preloadArt(spotify.onRepeat);
   });
   preloadArt(spotify.recent);
+  preloadArt(spotify.onRepeat);
 
   const embers = [...Array(36)].map(() => ({
     x: 110 + Math.random() * 420,
@@ -837,77 +934,97 @@ function createLiveTvController(device, tvMat) {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, W, H);
 
-      const tracks = spotify.recent || [];
-      const top = tracks[0] || FALLBACK_SPOTIFY.recent[0];
+      const recent = spotify.recent || FALLBACK_SPOTIFY.recent;
+      const onRepeat = spotify.onRepeat || FALLBACK_SPOTIFY.onRepeat;
+      const top = recent[0] || FALLBACK_SPOTIFY.recent[0];
 
       // Header
       ctx.fillStyle = '#22c55e';
       ctx.beginPath();
-      ctx.arc(38, 36, 6, 0, Math.PI * 2);
+      ctx.arc(34, 28, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#a7f3d0';
-      ctx.font = '600 13px system-ui, sans-serif';
-      const statusTxt = presence && presence.app === 'spotify' ? 'NOW PLAYING ON SPOTIFY' : 'RECENT LISTENS · SPOTIFY';
-      ctx.fillText(statusTxt, 52, 41);
+      ctx.font = '600 12px system-ui, sans-serif';
+      const statusTxt = presence && presence.app === 'spotify' ? 'LISTENING · SPOTIFY' : 'RECENT LISTENS · SPOTIFY';
+      ctx.fillText(statusTxt, 46, 32);
       ctx.fillStyle = '#64748b';
-      ctx.font = '12px ui-monospace, monospace';
-      ctx.fillText('CLICK TV TO SWITCH', W - 168, 41);
+      ctx.font = '11px ui-monospace, monospace';
+      ctx.fillText('CLICK TV TO SWITCH', W - 156, 32);
 
-      // Album cover art box
-      const ax = 36, ay = 64, asz = 168;
-      const im = artImgs.get(top.art);
-      if (im) {
-        ctx.drawImage(im, ax, ay, asz, asz);
-      } else {
-        const ag = ctx.createLinearGradient(ax, ay, ax + asz, ay + asz);
-        ag.addColorStop(0, '#1f2937');
-        ag.addColorStop(1, '#14532d');
-        ctx.fillStyle = ag;
-        ctx.fillRect(ax, ay, asz, asz);
-        ctx.fillStyle = '#86efac';
-        ctx.font = '600 42px Georgia, serif';
-        ctx.fillText('♫', ax + 64, ay + 100);
-      }
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(ax, ay, asz, asz);
+      const drawCover = (item, x, y, sz) => {
+        const im = getArtForItem(item);
+        if (im) {
+          ctx.drawImage(im, x, y, sz, sz);
+        } else {
+          const ag = ctx.createLinearGradient(x, y, x + sz, y + sz);
+          ag.addColorStop(0, '#1f2937');
+          ag.addColorStop(1, '#14532d');
+          ctx.fillStyle = ag;
+          ctx.fillRect(x, y, sz, sz);
+          ctx.fillStyle = '#86efac';
+          ctx.font = `600 ${Math.round(sz * 0.34)}px Georgia, serif`;
+          ctx.fillText('♫', x + sz * 0.35, y + sz * 0.62);
+        }
+        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, sz, sz);
+      };
 
-      // Hero track metadata
+      // Top row: Featured latest listen + next 4 recent covers
+      drawCover(top, 30, 48, 126);
+
       ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 30px Georgia, serif';
-      ctx.fillText(String(top.name || '').slice(0, 22), 228, 108);
+      ctx.font = '700 24px Georgia, serif';
+      ctx.fillText(String(top.name || '').slice(0, 28), 174, 76);
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '400 18px system-ui, sans-serif';
-      ctx.fillText(String(top.artist || '').slice(0, 32), 228, 138);
-      ctx.fillStyle = '#64748b';
-      ctx.font = '400 14px system-ui, sans-serif';
-      ctx.fillText(String(top.album || '').slice(0, 36), 228, 162);
+      ctx.font = '400 15px system-ui, sans-serif';
+      ctx.fillText(String(top.artist || '').slice(0, 38), 174, 100);
 
-      // Recent queue list on right
-      let qy = 198;
-      for (let i = 1; i < Math.min(4, tracks.length); i++) {
-        const tr = tracks[i];
-        ctx.fillStyle = 'rgba(255,255,255,0.05)';
-        ctx.fillRect(228, qy - 16, 376, 22);
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = '13px system-ui, sans-serif';
-        ctx.fillText(`${i + 1}.  ${tr.name} — ${tr.artist}`.slice(0, 48), 236, qy);
-        qy += 26;
+      // 4 recent album cover tiles next to featured
+      for (let i = 1; i < Math.min(5, recent.length); i++) {
+        const tr = recent[i];
+        const cx = 174 + (i - 1) * 110;
+        drawCover(tr, cx, 114, 60);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '600 10px system-ui, sans-serif';
+        ctx.fillText(String(tr.name || '').slice(0, 14), cx, 187);
+        ctx.fillStyle = '#64748b';
+        ctx.font = '10px system-ui, sans-serif';
+        ctx.fillText(String(tr.artist || '').slice(0, 14), cx, 199);
       }
 
-      // Smooth animated 28-bar retro VU audio visualizer along bottom!
-      const nBars = 28;
-      const bw = 15;
-      const gap = 5;
-      const vx0 = 36;
-      const vyBase = H - 28;
+      // ON REPEAT row (matches bensonperry.com homepage!)
+      ctx.fillStyle = '#a7f3d0';
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillText('ON REPEAT', 30, 214);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(104, 210, W - 134, 1);
+
+      for (let i = 0; i < Math.min(5, onRepeat.length); i++) {
+        const tr = onRepeat[i];
+        const cx = 30 + i * 118;
+        drawCover(tr, cx, 224, 64);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '600 10.5px system-ui, sans-serif';
+        ctx.fillText(String(tr.name || '').slice(0, 16), cx, 302);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '10px system-ui, sans-serif';
+        ctx.fillText(String(tr.artist || '').slice(0, 16), cx, 314);
+      }
+
+      // Subtle animated green VU equalizer strip along the very bottom
+      const nBars = 32;
+      const bw = 14;
+      const gap = 4;
+      const vx0 = 30;
+      const vyBase = H - 14;
       for (let i = 0; i < nBars; i++) {
         const wave =
           0.35 +
           0.35 * Math.sin(tSec * 4.2 + i * 0.55) +
           0.25 * Math.cos(tSec * 6.8 - i * 0.85) +
           0.15 * Math.sin(tSec * 2.1 + i * 0.25);
-        const bh = Math.max(8, Math.round(Math.max(0.08, Math.min(1, wave)) * 58));
+        const bh = Math.max(4, Math.round(Math.max(0.08, Math.min(1, wave)) * 22));
         const bg = ctx.createLinearGradient(0, vyBase - bh, 0, vyBase);
         bg.addColorStop(0, '#34d399');
         bg.addColorStop(1, '#059669');
@@ -1038,8 +1155,8 @@ function createLiveTvController(device, tvMat) {
       return m;
     },
     getMode: () => MODES[modeIdx],
-    getSpotifyTracks: () => spotify.recent || [],
-    getArtImage: (url) => artImgs.get(url) || null,
+    getSpotifyTracks: () => getAllSpotifyAlbums(),
+    getArtImage: (item) => getArtForItem(item),
     update: (tSec, perfNow, presence) => {
       if (perfNow - lastMs < 95) return;
       lastMs = perfNow;
@@ -1573,7 +1690,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       return 'vinyl · at the gates — slaughter of the soul';
     }
     const tr = tracks[vinylIdx];
-    const im = liveTv.getArtImage(tr.art);
+    const im = liveTv.getArtImage(tr);
     const cv = document.createElement('canvas');
     cv.width = 256;
     cv.height = 256;
