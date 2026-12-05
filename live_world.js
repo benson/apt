@@ -889,9 +889,27 @@ function createLiveTvController(device, tvMat) {
   Promise.all([
     fetchHomepageSpotify(),
     fetchJsonWithFallback(['../league-history.json', 'https://bensonperry.com/league-history.json'], FALLBACK_LEAGUE),
-  ]).then(([sp, lg]) => {
+    fetchJsonWithFallback(['../league-client-history.json', 'https://bensonperry.com/league-client-history.json'], null),
+  ]).then(([sp, lg, lgClient]) => {
     if (sp) spotify = sp;
-    if (lg && Array.isArray(lg.recent) && lg.recent.length) league = lg;
+    const byId = new Map();
+    for (const g of (lgClient && Array.isArray(lgClient.games) ? lgClient.games : [])) {
+      if (g && g.gameId) byId.set(String(g.gameId), g);
+    }
+    for (const g of (lg && Array.isArray(lg.recent) ? lg.recent : [])) {
+      if (g && g.gameId) byId.set(String(g.gameId), g);
+    }
+    const mergedRecent = [...byId.values()]
+      .sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))
+      .slice(0, 5);
+    if (mergedRecent.length) {
+      league = {
+        blurb: (lg && lg.blurb && lg.blurb !== 'no games this week') ? lg.blurb : 'recent aram mayhem · last 5 games',
+        recent: mergedRecent,
+      };
+    } else if (lg && Array.isArray(lg.recent) && lg.recent.length) {
+      league = lg;
+    }
     preloadArt(spotify.recent);
     preloadArt(spotify.onRepeat);
   });
