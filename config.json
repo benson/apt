@@ -1,0 +1,147 @@
+{
+  "title": "apartment",
+  "sceneUrl": "./assets/lod-meta.json",
+  "fallbackSceneUrl": "./assets/scene.sog",
+  "defaultPreset": "high",
+  "rotationEuler": [
+    0,
+    0,
+    180
+  ],
+  "bookmarks": [
+    {
+      "name": "living room",
+      "position": [
+        -3.34,
+        1.58,
+        0.346
+      ],
+      "target": [
+        -5.293,
+        1.546,
+        1.356
+      ]
+    },
+    {
+      "name": "shelves & kitchen",
+      "position": [
+        -5.075,
+        1.25,
+        -0.053
+      ],
+      "target": [
+        -3.041,
+        0.453,
+        -0.314
+      ]
+    },
+    {
+      "name": "tv & window",
+      "position": [
+        -3.596,
+        1.25,
+        -0.111
+      ],
+      "target": [
+        -5.721,
+        0.774,
+        -0.42
+      ]
+    },
+    {
+      "name": "kitchen",
+      "position": [
+        -2.25,
+        1.42,
+        0.74
+      ],
+      "target": [
+        -1.62,
+        1.14,
+        -0.96
+      ]
+    },
+    {
+      "name": "hallway",
+      "position": [
+        5.119,
+        1.479,
+        0.479
+      ],
+      "target": [
+        2.947,
+        1.259,
+        0.747
+      ]
+    },
+    {
+      "name": "bathroom",
+      "position": [
+        -0.30,
+        1.40,
+        0.24
+      ],
+      "target": [
+        0.30,
+        1.24,
+        -1.08
+      ]
+    },
+    {
+      "name": "hall to bed",
+      "position": [
+        0.06,
+        1.538,
+        0.977
+      ],
+      "target": [
+        2.214,
+        1.093,
+        0.973
+      ]
+    },
+    {
+      "name": "office & desk",
+      "position": [
+        3.12,
+        1.48,
+        0.86
+      ],
+      "target": [
+        2.42,
+        1.22,
+        -0.96
+      ]
+    },
+    {
+      "name": "bedroom",
+      "position": [
+        4.55,
+        1.52,
+        0.72
+      ],
+      "target": [
+        6.55,
+        1.25,
+        0.35
+      ]
+    },
+    {
+      "name": "bedroom out",
+      "position": [
+        6.621,
+        1.58,
+        -0.001
+      ],
+      "target": [
+        4.934,
+        1.092,
+        1.325
+      ]
+    }
+  ],
+  "meshUrl": "./assets/apartment_mesh.glb",
+  "shellUrl": "./assets/room_shell.glb",
+  "collisionUrl": "./assets/collision.json",
+  "simObjects": []
+}
