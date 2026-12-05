@@ -42,6 +42,7 @@ let keyLightEntity = null;
 let fillLightEntity = null;
 let studioEnvAtlas = null;
 let practicalLightsRoot = null;
+let liveClocks = null;
 let currentAsset = null;
 let sceneConfig = null;
 let rendererLabel = 'webgl2';
@@ -582,6 +583,481 @@ function getOrCreateInteriorEnvAtlas(device) {
   return studioEnvAtlas;
 }
 
+const TIDBYT_LIVE_URL = 'https://apt-tidbyt-live.bensonperry.workers.dev/latest';
+const TIDBYT_W = 64;
+const TIDBYT_H = 32;
+const TIDBYT_SCALE = 4; // 256x128 LED dot-matrix canvas
+const TIDBYT_BG_MAX = 0.38;
+const TIDBYT_LEVELS = 16;
+const TIDBYT_TAU = Math.PI * 2;
+
+const TIDBYT_STYLES = {
+  ocean: {
+    pal: [[4, 2, 24], [8, 20, 70], [40, 10, 90], [10, 70, 95], [30, 110, 90]],
+    fn: (x, y, t, sinT, cosT) =>
+      (Math.sin(x * 5.0 + 2.0 * sinT + t) +
+        Math.sin((x * 3.0 + y * 4.0) - 2.0 * t) +
+        Math.sin(Math.hypot(x - 0.5 - 0.3 * cosT, y - 0.5 - 0.3 * sinT) * 9.0 - t) + 3.0) / 6.0,
+  },
+  ember: {
+    pal: [[20, 2, 0], [70, 10, 0], [120, 30, 0], [170, 70, 5], [200, 120, 20]],
+    fn: (x, y, t) =>
+      (Math.sin(TIDBYT_TAU * (2.0 * y + 0.3 * x) + t) +
+        0.6 * Math.sin(TIDBYT_TAU * (3.0 * y - 0.5 * x) + 2.0 * t) +
+        0.4 * Math.sin(TIDBYT_TAU * 1.5 * x - t) + 2.0) / 4.0,
+  },
+  aurora: {
+    pal: [[2, 6, 16], [0, 40, 40], [0, 90, 60], [40, 120, 90], [90, 40, 120]],
+    fn: (x, y, t) =>
+      ((Math.sin(TIDBYT_TAU * 1.2 * x + t + 1.5 * Math.sin(TIDBYT_TAU * 0.5 * x + t)) +
+        0.5 * Math.sin(TIDBYT_TAU * 2.1 * x - t + 0.5 * Math.sin(TIDBYT_TAU * y)) + 1.5) / 3.0) *
+      (1.0 - 0.55 * y),
+  },
+  lavender: {
+    pal: [[12, 4, 24], [40, 10, 70], [90, 30, 110], [140, 60, 120], [180, 100, 140]],
+    fn: (x, y, t) =>
+      (Math.sin(TIDBYT_TAU * (1.5 * x + y) - t) +
+        0.5 * Math.sin(TIDBYT_TAU * (0.7 * x - 1.3 * y) + t) + 1.5) / 3.0,
+  },
+  forest: {
+    pal: [[2, 10, 4], [10, 40, 15], [30, 80, 25], [70, 110, 30], [140, 120, 40]],
+    fn: (x, y, t, _s, _c, bx, by) => {
+      let v = 0;
+      for (let i = 0; i < 3; i++) {
+        const dx = x - bx[i];
+        const dy = (y - by[i]) * 0.6;
+        v += Math.exp(-(dx * dx + dy * dy) / 0.03);
+      }
+      return Math.min(1.0, Math.max(0.0, v / 1.4));
+    },
+  },
+  mono: {
+    pal: [[2, 4, 14], [6, 12, 36], [10, 20, 56], [14, 28, 72], [18, 36, 88]],
+    fn: (x, y, t) =>
+      0.45 +
+      0.25 *
+        Math.sin(TIDBYT_TAU * 3.0 * x + t + 0.8 * Math.sin(TIDBYT_TAU * 2.0 * y - t)) *
+        Math.sin(TIDBYT_TAU * 1.5 * y + t),
+  },
+  sunset: {
+    pal: [[20, 4, 30], [90, 20, 60], [170, 50, 50], [210, 100, 40], [230, 160, 60]],
+    fn: (x, y, t) =>
+      Math.min(
+        1.0,
+        Math.max(0.0, y + 0.1 * Math.sin(TIDBYT_TAU * 1.5 * x + t) + 0.06 * Math.sin(TIDBYT_TAU * 0.7 * x - 2.0 * t) + 0.05)
+      ),
+  },
+};
+
+// Precompute palette scale & 64x32 normalized grid once
+for (const key of Object.keys(TIDBYT_STYLES)) {
+  const s = TIDBYT_STYLES[key];
+  let mx = 1;
+  for (const c of s.pal) mx = Math.max(mx, c[0], c[1], c[2]);
+  s.scale = (TIDBYT_BG_MAX * 255.0) / mx;
+}
+const TIDBYT_GRID_X = new Float32Array(TIDBYT_W * TIDBYT_H);
+const TIDBYT_GRID_Y = new Float32Array(TIDBYT_W * TIDBYT_H);
+for (let py = 0; py < TIDBYT_H; py++) {
+  for (let px = 0; px < TIDBYT_W; px++) {
+    const idx = py * TIDBYT_W + px;
+    TIDBYT_GRID_X[idx] = px / TIDBYT_W;
+    TIDBYT_GRID_Y[idx] = py / TIDBYT_H;
+  }
+}
+
+const NYC_TIME_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true,
+});
+
+const SEVEN_SEG_MAP = {
+  '0': [1, 1, 1, 0, 1, 1, 1],
+  '1': [0, 0, 1, 0, 0, 1, 0],
+  '2': [1, 0, 1, 1, 1, 0, 1],
+  '3': [1, 0, 1, 1, 0, 1, 1],
+  '4': [0, 1, 1, 1, 0, 1, 0],
+  '5': [1, 1, 0, 1, 0, 1, 1],
+  '6': [1, 1, 0, 1, 1, 1, 1],
+  '7': [1, 0, 1, 0, 0, 1, 0],
+  '8': [1, 1, 1, 1, 1, 1, 1],
+  '9': [1, 1, 1, 1, 0, 1, 1],
+};
+
+function drawSevenSegDigit(ctx, ch, x, y, w, h, t) {
+  const segs = SEVEN_SEG_MAP[ch];
+  if (!segs) return;
+  const midY = y + Math.round((h - t) * 0.5);
+  const topH = midY - y + Math.round(t * 0.5);
+  const botH = y + h - midY;
+  // [top, top-left, top-right, mid, bot-left, bot-right, bot]
+  if (segs[0]) ctx.fillRect(x, y, w, t);
+  if (segs[1]) ctx.fillRect(x, y, t, topH);
+  if (segs[2]) ctx.fillRect(x + w - t, y, t, topH);
+  if (segs[3]) ctx.fillRect(x, midY, w, t);
+  if (segs[4]) ctx.fillRect(x, midY, t, botH);
+  if (segs[5]) ctx.fillRect(x + w - t, midY, t, botH);
+  if (segs[6]) ctx.fillRect(x, y + h - t, w, t);
+}
+
+function getNycClockParts() {
+  const parts = NYC_TIME_FMT.formatToParts(new Date());
+  let hour = '12', minute = '00', second = '00';
+  for (const p of parts) {
+    if (p.type === 'hour') hour = p.value;
+    else if (p.type === 'minute') minute = p.value;
+    else if (p.type === 'second') second = p.value;
+  }
+  return { hour, minute, second: parseInt(second, 10) || 0 };
+}
+
+function renderOvenClockCanvas(ctx, w, h) {
+  const { hour, minute, second } = getNycClockParts();
+  ctx.fillStyle = '#0a0f14';
+  ctx.fillRect(0, 0, w, h);
+
+  const digitW = 36;
+  const digitH = 58;
+  const segT = 8;
+  const gap = 11;
+  const colonW = 14;
+  const chars = [...hour, ':', ...minute];
+  let totalW = 0;
+  for (let i = 0; i < chars.length; i++) {
+    totalW += chars[i] === ':' ? colonW : digitW;
+    if (i < chars.length - 1) totalW += gap;
+  }
+  let cx = Math.round((w - totalW) * 0.5);
+  const cy = Math.round((h - digitH) * 0.5);
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(72, 232, 255, 0.72)';
+  ctx.shadowBlur = 7;
+  ctx.fillStyle = '#5ee8ff';
+  for (const ch of chars) {
+    if (ch === ':') {
+      if (second % 2 === 0) {
+        const dotX = cx + Math.round((colonW - segT) * 0.5);
+        ctx.fillRect(dotX, cy + 14, segT, segT);
+        ctx.fillRect(dotX, cy + digitH - 14 - segT, segT, segT);
+      }
+      cx += colonW + gap;
+    } else {
+      drawSevenSegDigit(ctx, ch, cx, cy, digitW, digitH, segT);
+      cx += digitW + gap;
+    }
+  }
+  ctx.restore();
+}
+
+function initLiveClocks(rootEntity) {
+  if (!app || !rootEntity) return;
+  const tidbytMats = new Set();
+  const ovenClockMats = new Set();
+  const renders = rootEntity.findComponents('render');
+  for (const r of renders) {
+    for (const mi of r.meshInstances || []) {
+      const m = mi.material;
+      if (!m || !m.name) continue;
+      if (m.name === 'mat_tidbyt_screen') tidbytMats.add(m);
+      else if (m.name === 'oven_clock') ovenClockMats.add(m);
+    }
+  }
+
+  const device = app.graphicsDevice;
+  const texFmt = pc.PIXELFORMAT_SRGBA8 ?? pc.PIXELFORMAT_RGBA8;
+
+  // 1) Live Tidbyt Gen 2 (64x32 exact pixlet foreground + animated compose.py color fields)
+  let tidbytState = null;
+  if (tidbytMats.size > 0) {
+    const dispW = TIDBYT_W * TIDBYT_SCALE;
+    const dispH = TIDBYT_H * TIDBYT_SCALE;
+    const dispCanvas = document.createElement('canvas');
+    dispCanvas.width = dispW;
+    dispCanvas.height = dispH;
+    const dispCtx = dispCanvas.getContext('2d', { alpha: false });
+    const dispImg = dispCtx.createImageData(dispW, dispH);
+
+    const fgCanvas = document.createElement('canvas');
+    fgCanvas.width = TIDBYT_W;
+    fgCanvas.height = TIDBYT_H;
+    const fgCtx = fgCanvas.getContext('2d', { willReadFrequently: true });
+
+    const firstMat = [...tidbytMats][0];
+    const origMap = firstMat.emissiveMap || firstMat.diffuseMap;
+    const tex = new pc.Texture(device, {
+      name: 'live-tidbyt-screen',
+      width: dispW,
+      height: dispH,
+      format: origMap ? origMap.format : texFmt,
+      magFilter: pc.FILTER_LINEAR,
+      minFilter: pc.FILTER_LINEAR,
+      addressU: pc.ADDRESS_CLAMP_TO_EDGE,
+      addressV: pc.ADDRESS_CLAMP_TO_EDGE,
+      mipmaps: false,
+      flipY: false,
+    });
+
+    tidbytState = {
+      mats: [...tidbytMats],
+      tex,
+      bound: false,
+      dispCanvas,
+      dispCtx,
+      dispImg,
+      fgCanvas,
+      fgCtx,
+      fgRgb: new Uint8Array(TIDBYT_W * TIDBYT_H * 3),
+      lit: new Uint8Array(TIDBYT_W * TIDBYT_H),
+      halo: new Uint8Array(TIDBYT_W * TIDBYT_H),
+      hasFg: false,
+      styles: ['ocean', 'ember', 'aurora', 'lavender', 'forest', 'mono', 'sunset'],
+      activeStyle: 'ocean',
+      updatedAt: null,
+      temp: null,
+      trains: null,
+      brightness: null,
+      lastFetchMs: 0,
+      lastRenderMs: 0,
+      framesRendered: 0,
+      fetching: false,
+      lastError: null,
+      bx: new Float32Array(3),
+      by: new Float32Array(3),
+    };
+  }
+
+  // 2) Live NYC Kitchen Digital Clocks (stove + microwave + standing desk handset)
+  let ovenState = null;
+  if (ovenClockMats.size > 0) {
+    const cw = 256;
+    const ch = 96;
+    const clockCanvas = document.createElement('canvas');
+    clockCanvas.width = cw;
+    clockCanvas.height = ch;
+    const clockCtx = clockCanvas.getContext('2d', { alpha: false });
+    renderOvenClockCanvas(clockCtx, cw, ch);
+
+    const firstMat = [...ovenClockMats][0];
+    const origMap = firstMat.emissiveMap || firstMat.diffuseMap;
+    const clockTex = new pc.Texture(device, {
+      name: 'live-oven-clock',
+      width: cw,
+      height: ch,
+      format: origMap ? origMap.format : texFmt,
+      magFilter: pc.FILTER_LINEAR,
+      minFilter: pc.FILTER_LINEAR,
+      addressU: pc.ADDRESS_CLAMP_TO_EDGE,
+      addressV: pc.ADDRESS_CLAMP_TO_EDGE,
+      mipmaps: false,
+      flipY: false,
+    });
+    clockTex.setSource(clockCanvas);
+    for (const m of ovenClockMats) {
+      m.diffuseMap = clockTex;
+      m.emissiveMap = clockTex;
+      m.emissive.set(0.95, 1.0, 1.0);
+      m.update();
+    }
+    ovenState = {
+      mats: [...ovenClockMats],
+      tex: clockTex,
+      canvas: clockCanvas,
+      ctx: clockCtx,
+      lastSec: -1,
+    };
+  }
+
+  liveClocks = { tidbyt: tidbytState, oven: ovenState };
+  if (tidbytState) {
+    fetchTidbytLiveFrame();
+  }
+}
+
+async function fetchTidbytLiveFrame() {
+  if (!liveClocks || !liveClocks.tidbyt || liveClocks.tidbyt.fetching) return;
+  const st = liveClocks.tidbyt;
+  st.fetching = true;
+  st.lastFetchMs = performance.now();
+  try {
+    const res = await fetch(TIDBYT_LIVE_URL, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || !data.ok || !data.fgPngBase64) {
+      throw new Error((data && data.error) || 'invalid live payload');
+    }
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('failed decoding fgPngBase64'));
+      img.src = `data:image/png;base64,${data.fgPngBase64}`;
+    });
+
+    st.fgCtx.clearRect(0, 0, TIDBYT_W, TIDBYT_H);
+    st.fgCtx.drawImage(img, 0, 0, TIDBYT_W, TIDBYT_H);
+    const px = st.fgCtx.getImageData(0, 0, TIDBYT_W, TIDBYT_H).data;
+    st.lit.fill(0);
+    st.halo.fill(0);
+    for (let i = 0; i < TIDBYT_W * TIDBYT_H; i++) {
+      const r = px[i * 4];
+      const g = px[i * 4 + 1];
+      const b = px[i * 4 + 2];
+      st.fgRgb[i * 3] = r;
+      st.fgRgb[i * 3 + 1] = g;
+      st.fgRgb[i * 3 + 2] = b;
+      if (r + g + b > 0) st.lit[i] = 1;
+    }
+    for (let y = 0; y < TIDBYT_H; y++) {
+      for (let x = 0; x < TIDBYT_W; x++) {
+        if (!st.lit[y * TIDBYT_W + x]) continue;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= TIDBYT_H) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= TIDBYT_W) continue;
+            st.halo[ny * TIDBYT_W + nx] = 1;
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(data.styles) && data.styles.length > 0) {
+      const valid = data.styles.filter((k) => Boolean(TIDBYT_STYLES[k]));
+      if (valid.length > 0) st.styles = valid;
+    }
+    st.updatedAt = data.updatedAt || null;
+    st.temp = data.temp ?? null;
+    st.trains = data.trains || null;
+    st.brightness = data.brightness ?? null;
+    st.hasFg = true;
+    st.lastError = null;
+
+    renderTidbytFrame(Date.now());
+  } catch (err) {
+    st.lastError = err ? String(err.message || err) : 'fetch error';
+  } finally {
+    st.fetching = false;
+  }
+}
+
+function renderTidbytFrame(nowMs) {
+  if (!liveClocks || !liveClocks.tidbyt || !liveClocks.tidbyt.hasFg) return;
+  const st = liveClocks.tidbyt;
+  const styleIdx = Math.floor(nowMs / 15000) % st.styles.length;
+  const styleName = st.styles[styleIdx] || 'ocean';
+  const style = TIDBYT_STYLES[styleName] || TIDBYT_STYLES.ocean;
+  st.activeStyle = styleName;
+
+  const t = TIDBYT_TAU * ((nowMs % 15000) / 15000);
+  const sinT = Math.sin(t);
+  const cosT = Math.cos(t);
+  if (styleName === 'forest') {
+    for (let i = 0; i < 3; i++) {
+      const ph = (i * TIDBYT_TAU) / 3.0;
+      st.bx[i] = 0.5 + 0.38 * Math.cos(t + ph);
+      st.by[i] = 0.5 + 0.35 * Math.sin(2.0 * t + ph);
+    }
+  }
+
+  const pal = style.pal;
+  const palN = pal.length - 1;
+  const palScale = style.scale;
+  const fn = style.fn;
+  const out = st.dispImg.data;
+  const dispW = TIDBYT_W * TIDBYT_SCALE;
+
+  for (let py = 0; py < TIDBYT_H; py++) {
+    const rowOff = py * TIDBYT_W;
+    for (let px = 0; px < TIDBYT_W; px++) {
+      const idx = rowOff + px;
+      let r, g, b;
+      if (st.lit[idx]) {
+        r = st.fgRgb[idx * 3];
+        g = st.fgRgb[idx * 3 + 1];
+        b = st.fgRgb[idx * 3 + 2];
+      } else {
+        let v = fn(TIDBYT_GRID_X[idx], TIDBYT_GRID_Y[idx], t, sinT, cosT, st.bx, st.by);
+        v = Math.round(v * TIDBYT_LEVELS) / TIDBYT_LEVELS;
+        if (v < 0) v = 0;
+        else if (v > 1) v = 1;
+        const scaled = v * palN;
+        const pi = Math.min(palN - 1, scaled | 0);
+        const pf = scaled - pi;
+        const c0 = pal[pi];
+        const c1 = pal[pi + 1];
+        const mult = st.halo[idx] ? palScale * 0.25 : palScale;
+        r = Math.min(255, Math.max(0, Math.round((c0[0] + (c1[0] - c0[0]) * pf) * mult)));
+        g = Math.min(255, Math.max(0, Math.round((c0[1] + (c1[1] - c0[1]) * pf) * mult)));
+        b = Math.min(255, Math.max(0, Math.round((c0[2] + (c1[2] - c0[2]) * pf) * mult)));
+      }
+
+      // Render crisp 4x4 physical LED cell (3x3 luminous diode core + 1px dark matrix pitch)
+      const baseX = px * TIDBYT_SCALE;
+      const baseY = py * TIDBYT_SCALE;
+      const dimR = (r * 0.28) | 0;
+      const dimG = (g * 0.28) | 0;
+      const dimB = (b * 0.28) | 0;
+      for (let sy = 0; sy < TIDBYT_SCALE; sy++) {
+        const dstRow = ((baseY + sy) * dispW + baseX) * 4;
+        const edgeY = sy === TIDBYT_SCALE - 1;
+        for (let sx = 0; sx < TIDBYT_SCALE; sx++) {
+          const o = dstRow + sx * 4;
+          const isGap = edgeY || sx === TIDBYT_SCALE - 1;
+          out[o] = isGap ? dimR : r;
+          out[o + 1] = isGap ? dimG : g;
+          out[o + 2] = isGap ? dimB : b;
+          out[o + 3] = 255;
+        }
+      }
+    }
+  }
+
+  st.dispCtx.putImageData(st.dispImg, 0, 0);
+  if (!st.bound) {
+    st.tex.setSource(st.dispCanvas);
+    for (const m of st.mats) {
+      m.diffuseMap = st.tex;
+      m.emissiveMap = st.tex;
+      m.emissive.set(1.12, 1.12, 1.12);
+      m.update();
+    }
+    st.bound = true;
+  } else {
+    st.tex.upload();
+  }
+  st.framesRendered++;
+}
+
+function updateLiveClocks() {
+  if (!liveClocks || !simRootEntity || !simRootEntity.enabled) return;
+  const perfNow = performance.now();
+  const wallNow = Date.now();
+
+  if (liveClocks.tidbyt) {
+    const st = liveClocks.tidbyt;
+    if (perfNow - st.lastFetchMs >= 30_000) {
+      fetchTidbytLiveFrame();
+    }
+    if (st.hasFg && perfNow - st.lastRenderMs >= 100) {
+      st.lastRenderMs = perfNow;
+      renderTidbytFrame(wallNow);
+    }
+  }
+
+  if (liveClocks.oven) {
+    const sec = Math.floor(wallNow / 1000);
+    if (sec !== liveClocks.oven.lastSec) {
+      liveClocks.oven.lastSec = sec;
+      renderOvenClockCanvas(liveClocks.oven.ctx, liveClocks.oven.canvas.width, liveClocks.oven.canvas.height);
+      liveClocks.oven.tex.upload();
+    }
+  }
+}
+
 function ensurePracticalRoomLights() {
   if (!app || !collisionGrid || !collisionGrid.R_l2w) return;
   if (!practicalLightsRoot) {
@@ -675,8 +1151,9 @@ async function setViewMode(mode) {
     try {
       if (await urlExists(rawHybridUrl)) {
         await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity);
+        initLiveClocks(simRootEntity);
         setLoading(false, 'ready', 100);
-        showToast('hybrid 4k mode (solid geometry + real video texture)');
+        showToast('hybrid 4k mode (solid geometry + live tidbyt)');
       } else {
         setLoading(false);
         showToast('hybrid 4k mesh still baking…');
@@ -1197,6 +1674,7 @@ async function init() {
   let elapsed = 0;
   app.on('update', (dt) => {
     updateLoop(dt);
+    updateLiveClocks();
     frameCount++;
     elapsed += dt;
     if (elapsed >= 0.5) {
@@ -1239,6 +1717,29 @@ async function init() {
       const tW = mulMat3Vec(collisionGrid.R_l2w, tu, ty, tw);
       setCameraPose(pW, tW, true);
       return true;
+    },
+    getLiveClockState: () => {
+      if (!liveClocks) return null;
+      const t = liveClocks.tidbyt;
+      const o = liveClocks.oven;
+      return {
+        tidbyt: t ? {
+          bound: t.bound,
+          hasFg: t.hasFg,
+          activeStyle: t.activeStyle,
+          styles: t.styles,
+          updatedAt: t.updatedAt,
+          temp: t.temp,
+          trains: t.trains,
+          framesRendered: t.framesRendered,
+          lastError: t.lastError,
+          materials: t.mats.length,
+        } : null,
+        oven: o ? {
+          materials: o.mats.length,
+          lastSec: o.lastSec,
+        } : null,
+      };
     },
     testLocalMove: (du, dy, dw, steps = 1) => {
       if (!collisionGrid || collisionGrid.version !== 2) return null;
