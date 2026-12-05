@@ -1370,6 +1370,28 @@ function createSpatialSoundscape(collisionGrid) {
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
       o.start(now);
       o.stop(now + 0.06);
+    } else if (kind === 'pillow') {
+      // Soft warm cloth/down thump puff
+      const bufLen = Math.floor(ctx.sampleRate * 0.14);
+      const nbuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+      const nd = nbuf.getChannelData(0);
+      for (let i = 0; i < bufLen; i++) nd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.28));
+      const ns = ctx.createBufferSource();
+      ns.buffer = nbuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(340, now);
+      lp.frequency.exponentialRampToValueAtTime(95, now + 0.12);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.28, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      ns.connect(lp);
+      lp.connect(ng);
+      ng.connect(master);
+      ns.start(now);
+      o.disconnect();
+      g.disconnect();
+      return;
     } else {
       o.type = 'sine';
       o.frequency.setValueAtTime(640, now);
@@ -1615,6 +1637,318 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
 }
 
 // =============================================================================
+// 6b. REAL-TIME SOFT-BODY PHYSICS (Pillows, Blankets, Mattress & Couch Cushions)
+// =============================================================================
+function createSoftBodySystem(rootEntity, sound) {
+  const bodies = [];
+  const tmpLocalO = new pc.Vec3();
+  const tmpLocalD = new pc.Vec3();
+  const tmpHitL = new pc.Vec3();
+  const tmpHitW = new pc.Vec3();
+  const tmpDirL = new pc.Vec3();
+  const tmpCamL = new pc.Vec3();
+  const tmpMat = new pc.Mat4();
+
+  function classifySoft(name) {
+    if (name.includes('xp_pillow')) {
+      return { label: 'click · squish xp bliss pillow', toast: 'xp bliss pillow · squish', radius: 0.20, depth: 0.056, stiffness: 16.0, damping: 5.2, bulge: 0.28, pushAlongRay: true };
+    }
+    if (name.includes('_pil_')) {
+      return { label: 'click · fluff bed pillow', toast: 'bed pillow · decompressing…', radius: 0.25, depth: 0.062, stiffness: 12.5, damping: 5.6, bulge: 0.26, pushAlongRay: true };
+    }
+    if (name.includes('duvet') || name.includes('throw')) {
+      return { label: 'click · press soft blanket', toast: 'soft blanket · pressed', radius: 0.34, depth: 0.054, stiffness: 19.0, damping: 6.2, bulge: 0.15, pushAlongRay: false };
+    }
+    if (name.includes('sofa_back')) {
+      return { label: 'click · squish couch cushion', toast: 'couch cushion · decompressing…', radius: 0.32, depth: 0.052, stiffness: 14.0, damping: 6.0, bulge: 0.22, pushAlongRay: true };
+    }
+    if (name.includes('sofa_seat')) {
+      return { label: 'click · sit / press couch cushion', toast: 'couch cushion · decompressing…', radius: 0.35, depth: 0.055, stiffness: 13.5, damping: 6.4, bulge: 0.22, pushAlongRay: false };
+    }
+    return { label: 'click · press soft mattress', toast: 'bed mattress · decompressing…', radius: 0.38, depth: 0.046, stiffness: 15.0, damping: 6.8, bulge: 0.18, pushAlongRay: false };
+  }
+
+  function registerSoftEntity(ent) {
+    const cfg = classifySoft(ent.name || '');
+    const rcs = ent.render ? [ent.render] : ent.findComponents('render');
+    for (const rc of rcs) {
+      for (const mi of rc.meshInstances || []) {
+        const mesh = mi.mesh;
+        if (!mesh || typeof mesh.getPositions !== 'function') continue;
+        const posArr = [];
+        const normArr = [];
+        const idxArr = [];
+        const vCount = mesh.getPositions(posArr);
+        if (!vCount || posArr.length < 9) continue;
+        mesh.getNormals(normArr);
+        mesh.getIndices(idxArr);
+
+        const restPos = new Float32Array(posArr);
+        const curPos = new Float32Array(posArr);
+        const restNorm = normArr.length === posArr.length ? new Float32Array(normArr) : new Float32Array(posArr.length);
+        const indices = idxArr.length >= 3 ? new Uint32Array(idxArr) : null;
+
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (let i = 0; i < restPos.length; i += 3) {
+          const x = restPos[i], y = restPos[i + 1], z = restPos[i + 2];
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+        }
+        bodies.push({
+          name: ent.name,
+          ent,
+          node: mi.node || ent,
+          mesh,
+          cfg,
+          restPos,
+          curPos,
+          restNorm,
+          indices,
+          minX, minY, minZ, maxX, maxY, maxZ,
+          worldMat: null,
+          invWorldMat: null,
+          dents: [],
+          hoverDent: { lx: 0, ly: 0, lz: 0, dx: 0, dy: -1, dz: 0, disp: 0, vel: 0, target: 0, radius: cfg.radius * 1.15, bulge: cfg.bulge, stiffness: cfg.stiffness * 0.9, damping: cfg.damping * 1.05 },
+          dirty: false,
+          settled: true,
+        });
+      }
+    }
+  }
+
+  const walkSoft = (node) => {
+    const n = node.name || '';
+    if (n.startsWith('soft_')) {
+      registerSoftEntity(node);
+    }
+    for (const ch of node.children || []) walkSoft(ch);
+  };
+  walkSoft(rootEntity);
+
+  function ensureTransforms(b) {
+    if (b.worldMat) return;
+    b.worldMat = b.node.getWorldTransform().clone();
+    b.invWorldMat = b.worldMat.clone().invert();
+  }
+
+  function rayAabbLocal(o, d, b) {
+    let tmin = -Infinity;
+    let tmax = Infinity;
+    const mins = [b.minX, b.minY, b.minZ];
+    const maxs = [b.maxX, b.maxY, b.maxZ];
+    const orig = [o.x, o.y, o.z];
+    const dir = [d.x, d.y, d.z];
+    for (let a = 0; a < 3; a++) {
+      if (Math.abs(dir[a]) < 1e-6) {
+        if (orig[a] < mins[a] || orig[a] > maxs[a]) return null;
+      } else {
+        let t1 = (mins[a] - orig[a]) / dir[a];
+        let t2 = (maxs[a] - orig[a]) / dir[a];
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) return null;
+      }
+    }
+    if (tmax < 0.12) return null;
+    const t = tmin >= 0.12 ? tmin : tmax;
+    return t <= 4.8 ? t : null;
+  }
+
+  function pickSoft(originW, dirW) {
+    let best = null;
+    let bestT = Infinity;
+    for (const b of bodies) {
+      ensureTransforms(b);
+      b.invWorldMat.transformPoint(originW, tmpLocalO);
+      b.invWorldMat.transformVector(dirW, tmpLocalD);
+      const t = rayAabbLocal(tmpLocalO, tmpLocalD, b);
+      if (t !== null && t < bestT) {
+        bestT = t;
+        tmpHitL.set(
+          tmpLocalO.x + tmpLocalD.x * t,
+          tmpLocalO.y + tmpLocalD.y * t,
+          tmpLocalO.z + tmpLocalD.z * t
+        );
+        b.worldMat.transformPoint(tmpHitL, tmpHitW);
+        best = {
+          id: 'soft',
+          softBody: b,
+          hitL: tmpHitL.clone(),
+          dirW: dirW.clone(),
+          dist: t,
+          label: b.cfg.label,
+        };
+      }
+    }
+    return best;
+  }
+
+  function pokeSoft(hit) {
+    if (!hit || !hit.softBody) return null;
+    const b = hit.softBody;
+    ensureTransforms(b);
+    if (b.cfg.pushAlongRay) {
+      b.invWorldMat.transformVector(hit.dirW, tmpDirL).normalize();
+    } else {
+      // Press downward along world -Y transformed into local mesh space
+      tmpDirL.set(0, -1, 0);
+      b.invWorldMat.transformVector(tmpDirL, tmpDirL).normalize();
+    }
+    if (b.dents.length >= 4) b.dents.shift();
+    b.dents.push({
+      lx: hit.hitL.x,
+      ly: hit.hitL.y,
+      lz: hit.hitL.z,
+      dx: tmpDirL.x,
+      dy: tmpDirL.y,
+      dz: tmpDirL.z,
+      disp: 0.0,
+      vel: b.cfg.depth * 6.2,
+      target: 0.0,
+      radius: b.cfg.radius,
+      bulge: b.cfg.bulge,
+      stiffness: b.cfg.stiffness,
+      damping: b.cfg.damping,
+    });
+    b.settled = false;
+    sound.playFoley('pillow');
+    return b.cfg.toast;
+  }
+
+  function applyMeshDeformation(b, activeDents) {
+    const rest = b.restPos;
+    const cur = b.curPos;
+    const n3 = rest.length;
+    for (let i = 0; i < n3; i += 3) {
+      let x = rest[i];
+      let y = rest[i + 1];
+      let z = rest[i + 2];
+      for (let di = 0; di < activeDents.length; di++) {
+        const d = activeDents[di];
+        const vx = x - d.lx;
+        const vy = y - d.ly;
+        const vz = z - d.lz;
+        const r2 = vx * vx + vy * vy + vz * vz;
+        const inv2s2 = d.inv2s2;
+        if (r2 * inv2s2 > 5.5) continue;
+        const w = Math.exp(-r2 * inv2s2);
+        const push = d.disp * w;
+        x += d.dx * push;
+        y += d.dy * push;
+        z += d.dz * push;
+        // Volume-preserving lateral Poisson squish bulge right around the dent!
+        const dot = vx * d.dx + vy * d.dy + vz * d.dz;
+        const px = vx - dot * d.dx;
+        const py = vy - dot * d.dy;
+        const pz = vz - dot * d.dz;
+        const pLen = Math.hypot(px, py, pz);
+        if (pLen > 1e-4) {
+          const bAmt = d.disp * d.bulge * w * (1.0 - w) * 2.4 / pLen;
+          x += px * bAmt;
+          y += py * bAmt;
+          z += pz * bAmt;
+        }
+      }
+      cur[i] = x;
+      cur[i + 1] = y;
+      cur[i + 2] = z;
+    }
+    b.mesh.setPositions(cur);
+    if (b.indices && typeof pc.calculateNormals === 'function') {
+      const norms = pc.calculateNormals(cur, b.indices);
+      b.mesh.setNormals(norms);
+    }
+    b.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+  }
+
+  function update(dt, camPosW) {
+    if (bodies.length === 0) return;
+    const safeDt = Math.min(dt, 0.033);
+
+    for (const b of bodies) {
+      ensureTransforms(b);
+
+      // 1) Live drone proximity / prop downwash soft indentation!
+      b.invWorldMat.transformPoint(camPosW, tmpCamL);
+      const cx = Math.max(b.minX, Math.min(b.maxX, tmpCamL.x));
+      const cy = Math.max(b.minY, Math.min(b.maxY, tmpCamL.y));
+      const cz = Math.max(b.minZ, Math.min(b.maxZ, tmpCamL.z));
+      const dist = Math.hypot(tmpCamL.x - cx, tmpCamL.y - cy, tmpCamL.z - cz);
+      const hd = b.hoverDent;
+      if (dist < 0.68) {
+        const prox = (1.0 - dist / 0.68);
+        hd.target = b.cfg.depth * 0.72 * prox * prox;
+        const blend = Math.min(1, safeDt * 10);
+        hd.lx += (cx - hd.lx) * blend;
+        hd.ly += (cy - hd.ly) * blend;
+        hd.lz += (cz - hd.lz) * blend;
+        if (b.cfg.pushAlongRay && dist > 0.01) {
+          const invD = 1.0 / dist;
+          hd.dx = (cx - tmpCamL.x) * invD;
+          hd.dy = (cy - tmpCamL.y) * invD;
+          hd.dz = (cz - tmpCamL.z) * invD;
+        } else {
+          tmpDirL.set(0, -1, 0);
+          b.invWorldMat.transformVector(tmpDirL, tmpDirL).normalize();
+          hd.dx = tmpDirL.x; hd.dy = tmpDirL.y; hd.dz = tmpDirL.z;
+        }
+        b.settled = false;
+      } else {
+        hd.target = 0.0;
+      }
+
+      if (b.settled) continue;
+
+      // 2) Step spring-damper physics for hoverDent + all active poke dents
+      const active = [];
+      const stepDent = (d) => {
+        const acc = (d.target - d.disp) * d.stiffness - d.vel * d.damping;
+        d.vel += acc * safeDt;
+        d.disp += d.vel * safeDt;
+        if (d.disp < -0.015) d.disp = -0.015;
+        if (d.disp > b.cfg.depth * 1.35) d.disp = b.cfg.depth * 1.35;
+        d.inv2s2 = 0.5 / (d.radius * d.radius);
+        return Math.abs(d.disp) > 0.00035 || Math.abs(d.vel) > 0.0006 || d.target > 0.0003;
+      };
+
+      if (stepDent(hd)) active.push(hd);
+      for (let i = b.dents.length - 1; i >= 0; i--) {
+        if (stepDent(b.dents[i])) {
+          active.push(b.dents[i]);
+        } else {
+          b.dents.splice(i, 1);
+        }
+      }
+
+      if (active.length > 0) {
+        applyMeshDeformation(b, active);
+        b.dirty = true;
+      } else if (b.dirty) {
+        // Restore exact clean rest geometry once fully decompressed & sleep at 0% CPU!
+        b.curPos.set(b.restPos);
+        b.mesh.setPositions(b.curPos);
+        if (b.restNorm.length === b.curPos.length) b.mesh.setNormals(b.restNorm);
+        b.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+        b.dirty = false;
+        b.settled = true;
+      } else {
+        b.settled = true;
+      }
+    }
+  }
+
+  return {
+    pickSoft,
+    pokeSoft,
+    update,
+    count: () => bodies.length,
+  };
+}
+
+// =============================================================================
 // 7. MAIN LIVE WORLD CONTROLLER
 // =============================================================================
 export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, practicalLightsRoot, callbacks = {}) {
@@ -1686,6 +2020,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   const winWeather = createBrooklynWindowRenderer(device, winMats);
   const liveTv = createLiveTvController(device, mats.get('mat_tv_live'));
   const mirrorSys = buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayer.id, mirrorsLayer.id);
+  const softSys = createSoftBodySystem(rootEntity, sound);
 
   const echoRingMat = mats.get('mat_echo_ring');
   const pcLedMat = mats.get('mat_pc_pwr_led');
@@ -1824,6 +2159,10 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         best = item;
       }
     }
+    const softHit = softSys.pickSoft(origin, dir);
+    if (softHit && softHit.dist < bestT) {
+      best = softHit;
+    }
     return best;
   }
 
@@ -1870,6 +2209,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     if (item.id === 'fan') {
       sound.playFoley('switch');
       return `ceiling fan · ${cycleFan()}`;
+    }
+    if (item.id === 'soft') {
+      return softSys.pokeSoft(item);
     }
     return null;
   }
@@ -2084,9 +2426,10 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       }
     }
 
-    // J) Spatial ambient audio update
+    // J) Spatial ambient audio & live soft-body cushion/pillow/blanket physics update
     const camPos = cameraEntity.getPosition();
     sound.update(camPos, wx, fanSpeedMode);
+    softSys.update(safeDt, camPos);
 
     // K) Hovering mini cinewhoop FPV drone pose
     drone.root.enabled = true;
@@ -2183,6 +2526,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       mirrors: mirrorSys ? mirrorSys.mirrors.map((m) => ({ name: m.name, initialized: m.initialized })) : [],
       activeMirror: mirrorSys ? mirrorSys.activeMirrorName : null,
       plantsCount: plants.length,
+      softBodiesCount: softSys.count(),
       sunClockHands: Boolean(sunBase.h && sunBase.m && sunBase.s),
       fanSpeed: ['off', 'lazy', 'breezy'][fanSpeedMode],
       lamps: { ...lampState },
