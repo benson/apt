@@ -1532,15 +1532,16 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
   const kRz = Math.sin(kYaw);
 
   const specs = [
-    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, res: 512 },
-    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, res: 512 },
-    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, res: 512 },
-    { name: 'mat_mirror_knife', center: [-1.840, 0.720, 1.240], normal: [kNx, kNy, kNz], right: [kRx, 0, kRz], up: [0, 1, 0], w: 0.300, h: 1.350, flipU: false, res: 384 },
+    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: 1024, resH: 2048 },
+    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: 1024, resH: 1024 },
+    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: 1024, resH: 2048 },
+    { name: 'mat_mirror_knife', center: [-1.840, 0.720, 1.240], normal: [kNx, kNy, kNz], right: [kRx, 0, kRz], up: [0, 1, 0], w: 0.300, h: 1.350, flipU: false, resW: 512, resH: 2048 },
   ];
 
   const worldLayer = app.scene.layers.getLayerByName('World');
   const mirrorLayers = worldLayer ? [worldLayer.id, droneLayerId] : [droneLayerId];
   const rtFlipV = !device.isWebGPU;
+  const msaaSamples = Math.min(4, device.maxSamples || 4);
 
   const mirrors = [];
   for (const sp of specs) {
@@ -1549,16 +1550,17 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
 
     const colorBuf = new pc.Texture(device, {
       name: `rt-${sp.name}`,
-      width: sp.res,
-      height: sp.res,
+      width: sp.resW,
+      height: sp.resH,
       format: pc.PIXELFORMAT_RGBA8,
       mipmaps: false,
       minFilter: pc.FILTER_LINEAR,
       magFilter: pc.FILTER_LINEAR,
+      anisotropy: Math.min(8, device.maxAnisotropy || 4),
       addressU: pc.ADDRESS_CLAMP_TO_EDGE,
       addressV: pc.ADDRESS_CLAMP_TO_EDGE,
     });
-    const rt = new pc.RenderTarget({ colorBuffer: colorBuf, depth: true, flipY: false });
+    const rt = new pc.RenderTarget({ colorBuffer: colorBuf, depth: true, flipY: false, samples: msaaSamples });
 
     const camEnt = new pc.Entity(`cam-${sp.name}`);
     const frustumState = { l: -0.5, r: 0.5, b: -0.5, t: 0.5, near: 0.1, far: 24.0 };
@@ -2143,7 +2145,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         return;
       }
 
-      const minInterval = bestDist < 2.6 ? 28 : 55;
+      const minInterval = bestDist < 3.0 ? 16 : 40;
       if (!bestMirror.initialized || perfNow - bestMirror.lastRenderMs >= minInterval) {
         positionMirrorCamera(bestMirror, camPos);
         bestMirror.camEnt.enabled = true;
