@@ -1,4 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
+import { createLiveWorld } from './live_world.js?v=live4';
 
 const PRESETS = {
   low: { dpr: 0.65, lod: 0.45, budget: 350_000 },
@@ -43,6 +44,7 @@ let fillLightEntity = null;
 let studioEnvAtlas = null;
 let practicalLightsRoot = null;
 let liveClocks = null;
+let liveWorld = null;
 let currentAsset = null;
 let sceneConfig = null;
 let rendererLabel = 'webgl2';
@@ -815,6 +817,7 @@ function initLiveClocks(rootEntity) {
       halo: new Uint8Array(TIDBYT_W * TIDBYT_H),
       hasFg: false,
       styles: ['ocean', 'ember', 'aurora', 'lavender', 'forest', 'mono', 'sunset'],
+      styleOffset: 0,
       activeStyle: 'ocean',
       updatedAt: null,
       temp: null,
@@ -947,7 +950,7 @@ async function fetchTidbytLiveFrame() {
 function renderTidbytFrame(nowMs) {
   if (!liveClocks || !liveClocks.tidbyt || !liveClocks.tidbyt.hasFg) return;
   const st = liveClocks.tidbyt;
-  const styleIdx = Math.floor(nowMs / 15000) % st.styles.length;
+  const styleIdx = (Math.floor(nowMs / 15000) + (st.styleOffset || 0)) % st.styles.length;
   const styleName = st.styles[styleIdx] || 'ocean';
   const style = TIDBYT_STYLES[styleName] || TIDBYT_STYLES.ocean;
   st.activeStyle = styleName;
@@ -1127,7 +1130,7 @@ async function setViewMode(mode) {
 
   if (mode === 'mesh' && !meshEntity) {
     const rawMeshUrl = (sceneConfig && sceneConfig.meshUrl) || './assets/apartment_mesh.glb';
-    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass31` : `${rawMeshUrl}?v=pass139`;
+    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass140` : `${rawMeshUrl}?v=pass140`;
     if (await urlExists(rawMeshUrl)) {
       setLoading(true, 'loading solid 3d mesh…', 45);
       try {
@@ -1146,14 +1149,15 @@ async function setViewMode(mode) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
     const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass31` : `${rawHybridUrl}?v=pass139`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass140` : `${rawHybridUrl}?v=pass140`;
     setLoading(true, 'loading 4k photo-textured hybrid mesh…', 40);
     try {
       if (await urlExists(rawHybridUrl)) {
         await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity);
         initLiveClocks(simRootEntity);
+        liveWorld = createLiveWorld(app, simRootEntity, cameraEntity, collisionGrid, practicalLightsRoot);
         setLoading(false, 'ready', 100);
-        showToast('hybrid 4k mode (solid geometry + live tidbyt)');
+        showToast('hybrid 4k · live tidbyt · bensonperry.com · real mirrors');
       } else {
         setLoading(false);
         showToast('hybrid 4k mesh still baking…');
@@ -1364,6 +1368,14 @@ function bindInputEvents() {
     }
     if (k === 'c' && !e.ctrlKey && !e.metaKey) {
       copyCurrentView();
+    } else if (k === 't' && !e.ctrlKey && !e.metaKey && liveClocks && liveClocks.tidbyt) {
+      liveClocks.tidbyt.styleOffset = ((liveClocks.tidbyt.styleOffset || 0) + 1) % liveClocks.tidbyt.styles.length;
+      renderTidbytFrame(Date.now());
+      showToast(`tidbyt style · ${liveClocks.tidbyt.activeStyle}`);
+    } else if (k === 'f' && !e.ctrlKey && !e.metaKey && liveWorld) {
+      showToast(`ceiling fan · ${liveWorld.cycleFan()}`);
+    } else if (k === 'm' && !e.ctrlKey && !e.metaKey && liveWorld) {
+      showToast(`live mirrors · ${liveWorld.toggleMirrors() ? 'on' : 'off'}`);
     }
   });
 
@@ -1675,6 +1687,7 @@ async function init() {
   app.on('update', (dt) => {
     updateLoop(dt);
     updateLiveClocks();
+    if (liveWorld) liveWorld.update(dt, state, Boolean(simRootEntity && simRootEntity.enabled));
     frameCount++;
     elapsed += dt;
     if (elapsed >= 0.5) {
@@ -1739,6 +1752,7 @@ async function init() {
           materials: o.mats.length,
           lastSec: o.lastSec,
         } : null,
+        liveWorld: liveWorld ? liveWorld.getDebugState() : null,
       };
     },
     testLocalMove: (du, dy, dw, steps = 1) => {
