@@ -1720,7 +1720,7 @@ function createSoftBodySystem(rootEntity, sound) {
 
   const walkSoft = (node) => {
     const n = node.name || '';
-    if (n.startsWith('soft_')) {
+    if (n.startsWith('soft_') && !n.includes('_pil_') && !n.includes('xp_pillow')) {
       registerSoftEntity(node);
     }
     for (const ch of node.children || []) walkSoft(ch);
@@ -1864,32 +1864,56 @@ function createSoftBodySystem(rootEntity, sound) {
     b.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
   }
 
-  function update(dt, camPosW) {
+  function update(dt, camPosW, externalWeightsW = null) {
     if (bodies.length === 0) return;
     const safeDt = Math.min(dt, 0.033);
 
     for (const b of bodies) {
       ensureTransforms(b);
 
-      // 1) Live drone proximity / prop downwash soft indentation!
-      b.invWorldMat.transformPoint(camPosW, tmpCamL);
-      const cx = Math.max(b.minX, Math.min(b.maxX, tmpCamL.x));
-      const cy = Math.max(b.minY, Math.min(b.maxY, tmpCamL.y));
-      const cz = Math.max(b.minZ, Math.min(b.maxZ, tmpCamL.z));
-      const dist = Math.hypot(tmpCamL.x - cx, tmpCamL.y - cy, tmpCamL.z - cz);
+      // 1) Live drone proximity / prop downwash OR resting ragdoll pillow weight soft indentation!
+      let bestDist = Infinity;
+      let bestCx = 0, bestCy = 0, bestCz = 0;
+      let bestSourceL = null;
+      let bestStrength = 0;
+
+      const testSource = (posW, maxRange, strengthScale) => {
+        b.invWorldMat.transformPoint(posW, tmpCamL);
+        const cx = Math.max(b.minX, Math.min(b.maxX, tmpCamL.x));
+        const cy = Math.max(b.minY, Math.min(b.maxY, tmpCamL.y));
+        const cz = Math.max(b.minZ, Math.min(b.maxZ, tmpCamL.z));
+        const d = Math.hypot(tmpCamL.x - cx, tmpCamL.y - cy, tmpCamL.z - cz);
+        if (d < maxRange) {
+          const prox = 1.0 - d / maxRange;
+          const st = b.cfg.depth * strengthScale * prox * prox;
+          if (st > bestStrength) {
+            bestStrength = st;
+            bestDist = d;
+            bestCx = cx; bestCy = cy; bestCz = cz;
+            bestSourceL = tmpCamL.clone();
+          }
+        }
+      };
+
+      testSource(camPosW, 0.68, 0.72);
+      if (externalWeightsW) {
+        for (let wi = 0; wi < externalWeightsW.length; wi++) {
+          testSource(externalWeightsW[wi], 0.34, 0.85);
+        }
+      }
+
       const hd = b.hoverDent;
-      if (dist < 0.68) {
-        const prox = (1.0 - dist / 0.68);
-        hd.target = b.cfg.depth * 0.72 * prox * prox;
+      if (bestStrength > 0.0005 && bestSourceL) {
+        hd.target = bestStrength;
         const blend = Math.min(1, safeDt * 10);
-        hd.lx += (cx - hd.lx) * blend;
-        hd.ly += (cy - hd.ly) * blend;
-        hd.lz += (cz - hd.lz) * blend;
-        if (b.cfg.pushAlongRay && dist > 0.01) {
-          const invD = 1.0 / dist;
-          hd.dx = (cx - tmpCamL.x) * invD;
-          hd.dy = (cy - tmpCamL.y) * invD;
-          hd.dz = (cz - tmpCamL.z) * invD;
+        hd.lx += (bestCx - hd.lx) * blend;
+        hd.ly += (bestCy - hd.ly) * blend;
+        hd.lz += (bestCz - hd.lz) * blend;
+        if (b.cfg.pushAlongRay && bestDist > 0.01) {
+          const invD = 1.0 / bestDist;
+          hd.dx = (bestCx - bestSourceL.x) * invD;
+          hd.dy = (bestCy - bestSourceL.y) * invD;
+          hd.dz = (bestCz - bestSourceL.z) * invD;
         } else {
           tmpDirL.set(0, -1, 0);
           b.invWorldMat.transformVector(tmpDirL, tmpDirL).normalize();
@@ -1945,6 +1969,800 @@ function createSoftBodySystem(rootEntity, sound) {
     pokeSoft,
     update,
     count: () => bodies.length,
+  };
+}
+
+// =============================================================================
+// 6c. CLICK-AND-DRAG THROWABLE 12-PARTICLE VERLET RAGDOLL PILLOWS
+// =============================================================================
+function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid, sound) {
+  const pillows = [];
+  const Rl2w = collisionGrid && collisionGrid.R_l2w;
+  const Rw2l = collisionGrid && collisionGrid.R_w2l;
+  const rawBoxes = (collisionGrid && collisionGrid.boxes) || [];
+  const obbs = (collisionGrid && collisionGrid.obbs) || [];
+  const rawB = collisionGrid && collisionGrid.bounds;
+  const boundsL = Array.isArray(rawB) && rawB.length >= 6
+    ? { min: [rawB[0], rawB[1], rawB[2]], max: [rawB[3], rawB[4], rawB[5]] }
+    : (rawB && rawB.min && rawB.max ? rawB : { min: [-6.15, 0.0, -1.35], max: [7.80, 2.80, 1.63] });
+
+  const w2l = (wx, wy, wz, out) => {
+    if (!Rw2l) { out[0] = wx; out[1] = wy; out[2] = wz; return; }
+    out[0] = Rw2l[0][0] * wx + Rw2l[0][1] * wy + Rw2l[0][2] * wz;
+    out[1] = Rw2l[1][0] * wx + Rw2l[1][1] * wy + Rw2l[1][2] * wz;
+    out[2] = Rw2l[2][0] * wx + Rw2l[2][1] * wy + Rw2l[2][2] * wz;
+  };
+  const l2w = (lx, ly, lz, outVec) => {
+    if (!Rl2w) { outVec.set(lx, ly, lz); return outVec; }
+    outVec.set(
+      Rl2w[0][0] * lx + Rl2w[0][1] * ly + Rl2w[0][2] * lz,
+      Rl2w[1][0] * lx + Rl2w[1][1] * ly + Rl2w[1][2] * lz,
+      Rl2w[2][0] * lx + Rl2w[2][1] * ly + Rl2w[2][2] * lz
+    );
+    return outVec;
+  };
+
+  // Symmetric 3x3 Jacobi eigensolver -> exact oriented principal axes for each tilted pillow!
+  function principalAxes(pts) {
+    const n = pts.length / 3;
+    let mx = 0, my = 0, mz = 0;
+    for (let i = 0; i < pts.length; i += 3) { mx += pts[i]; my += pts[i + 1]; mz += pts[i + 2]; }
+    mx /= n; my /= n; mz /= n;
+    const A = [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+    ];
+    for (let i = 0; i < pts.length; i += 3) {
+      const x = pts[i] - mx, y = pts[i + 1] - my, z = pts[i + 2] - mz;
+      A[0][0] += x * x; A[0][1] += x * y; A[0][2] += x * z;
+      A[1][1] += y * y; A[1][2] += y * z; A[2][2] += z * z;
+    }
+    A[1][0] = A[0][1]; A[2][0] = A[0][2]; A[2][1] = A[1][2];
+    const V = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    for (let iter = 0; iter < 18; iter++) {
+      let p = 0, q = 1, best = Math.abs(A[0][1]);
+      if (Math.abs(A[0][2]) > best) { p = 0; q = 2; best = Math.abs(A[0][2]); }
+      if (Math.abs(A[1][2]) > best) { p = 1; q = 2; best = Math.abs(A[1][2]); }
+      if (best < 1e-10) break;
+      const tau = (A[q][q] - A[p][p]) / (2 * A[p][q]);
+      const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+      const c = 1 / Math.sqrt(1 + t * t);
+      const s = t * c;
+      const app = A[p][p], aqq = A[q][q], apq = A[p][q];
+      A[p][p] = app - t * apq;
+      A[q][q] = aqq + t * apq;
+      A[p][q] = A[q][p] = 0;
+      for (let r = 0; r < 3; r++) {
+        if (r !== p && r !== q) {
+          const arp = A[r][p], arq = A[r][q];
+          A[r][p] = A[p][r] = c * arp - s * arq;
+          A[r][q] = A[q][r] = s * arp + c * arq;
+        }
+        const vrp = V[r][p], vrq = V[r][q];
+        V[r][p] = c * vrp - s * vrq;
+        V[r][q] = s * vrp + c * vrq;
+      }
+    }
+    const cols = [0, 1, 2].map((k) => ({ val: A[k][k], vec: [V[0][k], V[1][k], V[2][k]] }));
+    cols.sort((a, b) => b.val - a.val); // 0=longest (width), 1=mid (height), 2=thinnest (thickness)
+    // Ensure right-handed orthonormal frame
+    const e0 = cols[0].vec, e1 = cols[1].vec;
+    const e2 = [
+      e0[1] * e1[2] - e0[2] * e1[1],
+      e0[2] * e1[0] - e0[0] * e1[2],
+      e0[0] * e1[1] - e0[1] * e1[0],
+    ];
+    return { mean: [mx, my, mz], axes: [e0, e1, e2] };
+  }
+
+  function registerPillowEntity(ent) {
+    const rcs = ent.render ? [ent.render] : ent.findComponents('render');
+    for (const rc of rcs) {
+      for (const mi of rc.meshInstances || []) {
+        const mesh = mi.mesh;
+        if (!mesh || typeof mesh.getPositions !== 'function') continue;
+        const posArr = [];
+        const normArr = [];
+        const idxArr = [];
+        const vCount = mesh.getPositions(posArr);
+        if (!vCount || posArr.length < 9) continue;
+        mesh.getNormals(normArr);
+        mesh.getIndices(idxArr);
+
+        // Disable frustum culling so pillows remain visible when tossed across rooms!
+        mi.cull = false;
+        const node = mi.node || ent;
+        const worldMat = node.getWorldTransform().clone();
+        const invWorldMat = worldMat.clone().invert();
+
+        // Convert all rest vertices into apartment local space `(U, Y, W)` to build tight oriented 3x2x2 ragdoll cage
+        const restApt = new Float32Array(posArr.length);
+        const tmpV = new pc.Vec3();
+        const tmpL = [0, 0, 0];
+        let aMinU = Infinity, aMinY = Infinity, aMinW = Infinity;
+        let aMaxU = -Infinity, aMaxY = -Infinity, aMaxW = -Infinity;
+        for (let i = 0; i < posArr.length; i += 3) {
+          tmpV.set(posArr[i], posArr[i + 1], posArr[i + 2]);
+          worldMat.transformPoint(tmpV, tmpV);
+          w2l(tmpV.x, tmpV.y, tmpV.z, tmpL);
+          restApt[i] = tmpL[0];
+          restApt[i + 1] = tmpL[1];
+          restApt[i + 2] = tmpL[2];
+          if (tmpL[0] < aMinU) aMinU = tmpL[0]; if (tmpL[0] > aMaxU) aMaxU = tmpL[0];
+          if (tmpL[1] < aMinY) aMinY = tmpL[1]; if (tmpL[1] > aMaxY) aMaxY = tmpL[1];
+          if (tmpL[2] < aMinW) aMinW = tmpL[2]; if (tmpL[2] > aMaxW) aMaxW = tmpL[2];
+        }
+
+        const { mean, axes } = principalAxes(restApt);
+        const mins = [Infinity, Infinity, Infinity];
+        const maxs = [-Infinity, -Infinity, -Infinity];
+        const proj = new Float32Array(posArr.length);
+        for (let i = 0; i < restApt.length; i += 3) {
+          const dx = restApt[i] - mean[0];
+          const dy = restApt[i + 1] - mean[1];
+          const dz = restApt[i + 2] - mean[2];
+          for (let a = 0; a < 3; a++) {
+            const p = dx * axes[a][0] + dy * axes[a][1] + dz * axes[a][2];
+            proj[i + a] = p;
+            if (p < mins[a]) mins[a] = p;
+            if (p > maxs[a]) maxs[a] = p;
+          }
+        }
+        const exts = [Math.max(0.04, maxs[0] - mins[0]), Math.max(0.04, maxs[1] - mins[1]), Math.max(0.04, maxs[2] - mins[2])];
+
+        // 12 cage particles: ix in {0, 1, 2} (Left, Mid-hinge, Right), iy in {0, 1}, iz in {0, 1}
+        // Index = ix * 4 + iy * 2 + iz
+        const pCur = [];
+        const pPrev = [];
+        const pRest = [];
+        for (let ix = 0; ix < 3; ix++) {
+          const fx = ix * 0.5;
+          for (let iy = 0; iy < 2; iy++) {
+            for (let iz = 0; iz < 2; iz++) {
+              const s0 = mins[0] + fx * exts[0];
+              const s1 = mins[1] + iy * exts[1];
+              const s2 = mins[2] + iz * exts[2];
+              const px = mean[0] + s0 * axes[0][0] + s1 * axes[1][0] + s2 * axes[2][0];
+              const py = mean[1] + s0 * axes[0][1] + s1 * axes[1][1] + s2 * axes[2][1];
+              const pz = mean[2] + s0 * axes[0][2] + s1 * axes[1][2] + s2 * axes[2][2];
+              pCur.push([px, py, pz]);
+              pPrev.push([px, py, pz]);
+              pRest.push([px, py, pz]);
+            }
+          }
+        }
+
+        // Precompute piecewise-trilinear skinning weights (left half tx in [0..0.5], right half [0.5..1])
+        const skin = new Float32Array(vCount * 4); // [halfIdx (0 or 1), u, v, w]
+        for (let vi = 0; vi < vCount; vi++) {
+          const uAll = Math.max(0, Math.min(1, (proj[vi * 3] - mins[0]) / exts[0]));
+          const v = Math.max(0, Math.min(1, (proj[vi * 3 + 1] - mins[1]) / exts[1]));
+          const w = Math.max(0, Math.min(1, (proj[vi * 3 + 2] - mins[2]) / exts[2]));
+          const half = uAll <= 0.5 ? 0 : 1;
+          const u = half === 0 ? uAll * 2.0 : (uAll - 0.5) * 2.0;
+          skin[vi * 4] = half;
+          skin[vi * 4 + 1] = u;
+          skin[vi * 4 + 2] = v;
+          skin[vi * 4 + 3] = w;
+        }
+
+        // Build soft-body distance constraints (structural + shear + internal volume + floppy middle hinge!)
+        const constraints = [];
+        const addC = (a, b, stiff) => {
+          const pa = pRest[a], pb = pRest[b];
+          const len = Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
+          constraints.push({ a, b, len, stiff });
+        };
+        const idx = (ix, iy, iz) => ix * 4 + iy * 2 + iz;
+        for (let h = 0; h < 2; h++) {
+          // 12 structural edges of each half-cube
+          for (let iy = 0; iy < 2; iy++) {
+            for (let iz = 0; iz < 2; iz++) addC(idx(h, iy, iz), idx(h + 1, iy, iz), 0.88);
+          }
+          for (let ix = h; ix <= h + 1; ix++) {
+            if (h === 1 && ix === 1) continue; // avoid duplicating shared mid-plane
+            for (let iz = 0; iz < 2; iz++) addC(idx(ix, 0, iz), idx(ix, 1, iz), 0.88);
+            for (let iy = 0; iy < 2; iy++) addC(idx(ix, iy, 0), idx(ix, iy, 1), 0.90);
+            // Cross-thickness shear on plane
+            addC(idx(ix, 0, 0), idx(ix, 1, 1), 0.65);
+            addC(idx(ix, 0, 1), idx(ix, 1, 0), 0.65);
+          }
+          // Face diagonals across width
+          for (let iz = 0; iz < 2; iz++) {
+            addC(idx(h, 0, iz), idx(h + 1, 1, iz), 0.52);
+            addC(idx(h, 1, iz), idx(h + 1, 0, iz), 0.52);
+          }
+          for (let iy = 0; iy < 2; iy++) {
+            addC(idx(h, iy, 0), idx(h + 1, iy, 1), 0.62);
+            addC(idx(h, iy, 1), idx(h + 1, iy, 0), 0.62);
+          }
+          // Internal 3D space diagonals (volume preservation -> plush squish, never collapses!)
+          addC(idx(h, 0, 0), idx(h + 1, 1, 1), 0.68);
+          addC(idx(h, 0, 1), idx(h + 1, 1, 0), 0.68);
+          addC(idx(h, 1, 0), idx(h + 1, 0, 1), 0.68);
+          addC(idx(h, 1, 1), idx(h + 1, 0, 0), 0.68);
+        }
+        // Soft floppy bend springs across the middle hinge (Left <-> Right) -> authentic ragdoll fold & drape!
+        for (let iy = 0; iy < 2; iy++) {
+          for (let iz = 0; iz < 2; iz++) addC(idx(0, iy, iz), idx(2, iy, iz), 0.24);
+        }
+        addC(idx(0, 0, 0), idx(2, 1, 1), 0.16);
+        addC(idx(0, 1, 0), idx(2, 0, 1), 0.16);
+
+        const isXp = (ent.name || '').includes('xp_pillow');
+        pillows.push({
+          name: ent.name,
+          label: isXp ? 'drag · grab & toss xp bliss pillow' : 'drag · grab & toss bed pillow',
+          shortName: isXp ? 'xp bliss pillow' : 'bed pillow',
+          mesh,
+          worldMat,
+          invWorldMat,
+          restPos: new Float32Array(posArr),
+          curPos: new Float32Array(posArr),
+          restNorm: normArr.length === posArr.length ? new Float32Array(normArr) : new Float32Array(posArr.length),
+          indices: idxArr.length >= 3 ? new Uint32Array(idxArr) : null,
+          vCount,
+          skin,
+          pCur,
+          pPrev,
+          pRest,
+          constraints,
+          spawnAabb: [aMinU, aMinY, aMinW, aMaxU, aMaxY, aMaxW],
+          curMin: [aMinU, aMinY, aMinW],
+          curMax: [aMaxU, aMaxY, aMaxW],
+          centerL: [mean[0], mean[1], mean[2]],
+          centerW: l2w(mean[0], mean[1], mean[2], new pc.Vec3()),
+          awake: false,
+          moved: false,
+          stillTime: 0,
+          lastFoleyMs: 0,
+          halfThick: Math.max(0.028, exts[2] * 0.28),
+        });
+      }
+    }
+  }
+
+  const walkPil = (node) => {
+    const n = node.name || '';
+    if (n.startsWith('soft_') && (n.includes('_pil_') || n.includes('xp_pillow'))) {
+      registerPillowEntity(node);
+    }
+    for (const ch of node.children || []) walkPil(ch);
+  };
+  walkPil(rootEntity);
+
+  // Filter out the 5 pillow spawn ghost AABBs from static collision boxes so thrown pillows never hit invisible ghosts!
+  const staticBoxes = rawBoxes.filter((box) => {
+    const [u0, y0, w0, u1, y1, w1] = box;
+    const bw = u1 - u0, bh = y1 - y0, bd = w1 - w0;
+    if (bw > 1.1 || bh > 0.7 || bd > 0.7) return true; // Keep all large furniture/walls/mattress/couch
+    for (const pil of pillows) {
+      const [pu0, py0, pw0, pu1, py1, pw1] = pil.spawnAabb;
+      if (
+        Math.abs(u0 - pu0) < 0.09 && Math.abs(u1 - pu1) < 0.09 &&
+        Math.abs(y0 - py0) < 0.09 && Math.abs(y1 - py1) < 0.09 &&
+        Math.abs(w0 - pw0) < 0.09 && Math.abs(w1 - pw1) < 0.09
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  // Collision solver for a single Verlet particle `p` + `prev` in apartment local space
+  function collideParticle(p, prev, r) {
+    let hit = false;
+    let impactSpeed = 0;
+
+    // 1) Floor & ceiling + apartment outer limits
+    if (p[1] < r + 0.004) {
+      const vy = p[1] - prev[1];
+      if (vy < 0) impactSpeed = Math.max(impactSpeed, -vy);
+      p[1] = r + 0.004;
+      prev[1] = p[1] + vy * 0.08;
+      // Cloth floor friction
+      prev[0] = p[0] - (p[0] - prev[0]) * 0.68;
+      prev[2] = p[2] - (p[2] - prev[2]) * 0.68;
+      hit = true;
+    } else if (p[1] > boundsL.max[1] - r) {
+      p[1] = boundsL.max[1] - r;
+      prev[1] = p[1];
+      hit = true;
+    }
+    if (p[0] < boundsL.min[0] + r) { p[0] = boundsL.min[0] + r; prev[0] = p[0]; hit = true; }
+    if (p[0] > boundsL.max[0] - r) { p[0] = boundsL.max[0] - r; prev[0] = p[0]; hit = true; }
+    if (p[2] < boundsL.min[2] + r) { p[2] = boundsL.min[2] + r; prev[2] = p[2]; hit = true; }
+    if (p[2] > boundsL.max[2] - r) { p[2] = boundsL.max[2] - r; prev[2] = p[2]; hit = true; }
+
+    // 2) All static apartment AABBs (walls, bed mattress, walnut headboard, couch seats/back/arms, coffee table, etc.)
+    const r2 = r * r;
+    for (let bi = 0; bi < staticBoxes.length; bi++) {
+      const b = staticBoxes[bi];
+      if (p[0] + r < b[0] || p[0] - r > b[3] || p[1] + r < b[1] || p[1] - r > b[4] || p[2] + r < b[2] || p[2] - r > b[5]) continue;
+      const cx = Math.max(b[0], Math.min(p[0], b[3]));
+      const cy = Math.max(b[1], Math.min(p[1], b[4]));
+      const cz = Math.max(b[2], Math.min(p[2], b[5]));
+      const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= r2) continue;
+      let nx = 0, ny = 0, nz = 0, pen = 0;
+      if (d2 > 1e-10) {
+        const d = Math.sqrt(d2);
+        nx = dx / d; ny = dy / d; nz = dz / d; pen = r - d;
+      } else {
+        const dl = p[0] - b[0], dr = b[3] - p[0];
+        const db = p[1] - b[1], dt = b[4] - p[1];
+        const dn = p[2] - b[2], ds = b[5] - p[2];
+        const m = Math.min(dl, dr, db, dt, dn, ds);
+        if (m === dt) { ny = 1; pen = dt + r; }
+        else if (m === db) { ny = -1; pen = db + r; }
+        else if (m === dl) { nx = -1; pen = dl + r; }
+        else if (m === dr) { nx = 1; pen = dr + r; }
+        else if (m === dn) { nz = -1; pen = dn + r; }
+        else { nz = 1; pen = ds + r; }
+      }
+      const vx = p[0] - prev[0], vy = p[1] - prev[1], vz = p[2] - prev[2];
+      const vn = vx * nx + vy * ny + vz * nz;
+      if (vn < 0) impactSpeed = Math.max(impactSpeed, -vn);
+      p[0] += nx * (pen + 1e-4);
+      p[1] += ny * (pen + 1e-4);
+      p[2] += nz * (pen + 1e-4);
+      // Soft cloth bounce & high friction on furniture/walls
+      const tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz;
+      const newVn = vn < 0 ? -vn * 0.08 : vn;
+      prev[0] = p[0] - (tx * 0.72 + nx * newVn);
+      prev[1] = p[1] - (ty * 0.72 + ny * newVn);
+      prev[2] = p[2] - (tz * 0.72 + nz * newVn);
+      hit = true;
+    }
+
+    // 3) Angled OBBs (TV console, angled chairs, etc.)
+    for (let oi = 0; oi < obbs.length; oi++) {
+      const [ocx, oy0, ocz, hx, oy1, hz, cosA, sinA] = obbs[oi];
+      if (p[1] + r < oy0 || p[1] - r > oy1) continue;
+      const rx = p[0] - ocx, rz = p[2] - ocz;
+      const lx = cosA * rx - sinA * rz;
+      const lz = sinA * rx + cosA * rz;
+      const qx = Math.max(-hx, Math.min(lx, hx));
+      const qy = Math.max(oy0, Math.min(p[1], oy1));
+      const qz = Math.max(-hz, Math.min(lz, hz));
+      const dx = lx - qx, dy = p[1] - qy, dz = lz - qz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= r2) continue;
+      let lnx = 0, lny = 0, lnz = 0, pen = 0;
+      if (d2 > 1e-10) {
+        const d = Math.sqrt(d2);
+        lnx = dx / d; lny = dy / d; lnz = dz / d; pen = r - d;
+      } else {
+        lny = 1; pen = (oy1 - p[1]) + r;
+      }
+      const nx = cosA * lnx + sinA * lnz;
+      const ny = lny;
+      const nz = -sinA * lnx + cosA * lnz;
+      const vx = p[0] - prev[0], vy = p[1] - prev[1], vz = p[2] - prev[2];
+      const vn = vx * nx + vy * ny + vz * nz;
+      if (vn < 0) impactSpeed = Math.max(impactSpeed, -vn);
+      p[0] += nx * (pen + 1e-4);
+      p[1] += ny * (pen + 1e-4);
+      p[2] += nz * (pen + 1e-4);
+      const tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz;
+      const newVn = vn < 0 ? -vn * 0.08 : vn;
+      prev[0] = p[0] - (tx * 0.72 + nx * newVn);
+      prev[1] = p[1] - (ty * 0.72 + ny * newVn);
+      prev[2] = p[2] - (tz * 0.72 + nz * newVn);
+      hit = true;
+    }
+
+    return { hit, impactSpeed };
+  }
+
+  function skinPillowMesh(pil) {
+    const p = pil.pCur;
+    const sk = pil.skin;
+    const cur = pil.curPos;
+    const vCount = pil.vCount;
+    const tmpW = new pc.Vec3();
+    const tmpM = new pc.Vec3();
+
+    // Pre-convert the 12 cage points from apartment local space -> mesh local space once per frame!
+    const cm = new Array(12);
+    for (let k = 0; k < 12; k++) {
+      l2w(p[k][0], p[k][1], p[k][2], tmpW);
+      pil.invWorldMat.transformPoint(tmpW, tmpM);
+      cm[k] = [tmpM.x, tmpM.y, tmpM.z];
+    }
+
+    for (let vi = 0; vi < vCount; vi++) {
+      const h = sk[vi * 4] | 0;
+      const u = sk[vi * 4 + 1];
+      const v = sk[vi * 4 + 2];
+      const w = sk[vi * 4 + 3];
+      const iu = 1 - u, iv = 1 - v, iw = 1 - w;
+      const o = h * 4;
+      const c000 = cm[o],     c001 = cm[o + 1], c010 = cm[o + 2], c011 = cm[o + 3];
+      const c100 = cm[o + 4], c101 = cm[o + 5], c110 = cm[o + 6], c111 = cm[o + 7];
+      const w000 = iu * iv * iw, w001 = iu * iv * w, w010 = iu * v * iw, w011 = iu * v * w;
+      const w100 = u * iv * iw,  w101 = u * iv * w,  w110 = u * v * iw,  w111 = u * v * w;
+      cur[vi * 3]     = c000[0] * w000 + c001[0] * w001 + c010[0] * w010 + c011[0] * w011 + c100[0] * w100 + c101[0] * w101 + c110[0] * w110 + c111[0] * w111;
+      cur[vi * 3 + 1] = c000[1] * w000 + c001[1] * w001 + c010[1] * w010 + c011[1] * w011 + c100[1] * w100 + c101[1] * w101 + c110[1] * w110 + c111[1] * w111;
+      cur[vi * 3 + 2] = c000[2] * w000 + c001[2] * w001 + c010[2] * w010 + c011[2] * w011 + c100[2] * w100 + c101[2] * w101 + c110[2] * w110 + c111[2] * w111;
+    }
+
+    pil.mesh.setPositions(cur);
+    if (pil.indices && typeof pc.calculateNormals === 'function') {
+      const norms = pc.calculateNormals(cur, pil.indices);
+      pil.mesh.setNormals(norms);
+    }
+    pil.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+  }
+
+  function updateBounds(pil) {
+    let mnU = Infinity, mnY = Infinity, mnW = Infinity;
+    let mxU = -Infinity, mxY = -Infinity, mxW = -Infinity;
+    let su = 0, sy = 0, sw = 0;
+    for (let k = 0; k < 12; k++) {
+      const pk = pil.pCur[k];
+      if (pk[0] < mnU) mnU = pk[0]; if (pk[0] > mxU) mxU = pk[0];
+      if (pk[1] < mnY) mnY = pk[1]; if (pk[1] > mxY) mxY = pk[1];
+      if (pk[2] < mnW) mnW = pk[2]; if (pk[2] > mxW) mxW = pk[2];
+      su += pk[0]; sy += pk[1]; sw += pk[2];
+    }
+    pil.curMin[0] = mnU; pil.curMin[1] = mnY; pil.curMin[2] = mnW;
+    pil.curMax[0] = mxU; pil.curMax[1] = mxY; pil.curMax[2] = mxW;
+    pil.centerL[0] = su / 12; pil.centerL[1] = sy / 12; pil.centerL[2] = sw / 12;
+    l2w(pil.centerL[0], pil.centerL[1], pil.centerL[2], pil.centerW);
+  }
+
+  // Active grab state (works for both mouse drag AND mid-flight drone carry!)
+  let grab = null; // { pil, mode: 'cursor'|'drone', dist, targetL: [u,y,w], prevTargetL: [u,y,w], velL: [u,y,w], pins: [{ idx, off }] }
+  const tmpRayO = new pc.Vec3();
+  const tmpRayT = new pc.Vec3();
+  const tmpRayD = new pc.Vec3();
+
+  function pickPillowByRay(originW, dirW) {
+    const oL = [0, 0, 0], dL = [0, 0, 0];
+    w2l(originW.x, originW.y, originW.z, oL);
+    w2l(dirW.x, dirW.y, dirW.z, dL);
+    let best = null;
+    let bestT = Infinity;
+    for (const pil of pillows) {
+      let tmin = -Infinity, tmax = Infinity;
+      const pad = 0.04;
+      for (let a = 0; a < 3; a++) {
+        const mn = pil.curMin[a] - pad, mx = pil.curMax[a] + pad;
+        if (Math.abs(dL[a]) < 1e-6) {
+          if (oL[a] < mn || oL[a] > mx) { tmin = 1; tmax = -1; break; }
+        } else {
+          let t1 = (mn - oL[a]) / dL[a];
+          let t2 = (mx - oL[a]) / dL[a];
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+        }
+      }
+      if (tmin <= tmax && tmax >= 0.12) {
+        const t = tmin >= 0.12 ? tmin : tmax;
+        if (t < bestT && t <= 5.2) {
+          bestT = t;
+          best = {
+            id: 'pillow',
+            pil,
+            dist: t,
+            hitL: [oL[0] + dL[0] * t, oL[1] + dL[1] * t, oL[2] + dL[2] * t],
+            label: pil.label,
+          };
+        }
+      }
+    }
+    return best;
+  }
+
+  function screenToRay(clientX, clientY) {
+    const rect = app.graphicsDevice.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    cameraEntity.camera.screenToWorld(sx, sy, cameraEntity.camera.nearClip, tmpRayO);
+    cameraEntity.camera.screenToWorld(sx, sy, cameraEntity.camera.nearClip + 2.0, tmpRayT);
+    tmpRayD.sub2(tmpRayT, tmpRayO).normalize();
+    return { origin: cameraEntity.getPosition(), dir: tmpRayD };
+  }
+
+  function beginGrab(hit, mode) {
+    if (!hit || !hit.pil) return null;
+    const pil = hit.pil;
+    pil.awake = true;
+    pil.moved = true;
+    pil.stillTime = 0;
+
+    // Pick the 2 closest cage particles (front & back of grabbed corner/edge) so the rest of the pillow flops naturally!
+    const dists = pil.pCur.map((pk, idx) => ({
+      idx,
+      d: Math.hypot(pk[0] - hit.hitL[0], pk[1] - hit.hitL[1], pk[2] - hit.hitL[2]),
+    }));
+    dists.sort((a, b) => a.d - b.d);
+    const pins = dists.slice(0, 2).map((item) => {
+      const pk = pil.pCur[item.idx];
+      return {
+        idx: item.idx,
+        off: [pk[0] - hit.hitL[0], pk[1] - hit.hitL[1], pk[2] - hit.hitL[2]],
+      };
+    });
+
+    const clampDist = mode === 'drone' ? 0.92 : Math.max(0.55, Math.min(3.4, hit.dist));
+    grab = {
+      pil,
+      mode,
+      dist: clampDist,
+      targetL: [hit.hitL[0], hit.hitL[1], hit.hitL[2]],
+      prevTargetL: [hit.hitL[0], hit.hitL[1], hit.hitL[2]],
+      velL: [0, 0, 0],
+      pins,
+    };
+    sound.playFoley('pillow');
+    return mode === 'drone' ? `carrying ${pil.shortName} — click to throw` : `grabbed ${pil.shortName} — drag & release to toss`;
+  }
+
+  function startDragScreen(clientX, clientY) {
+    const { origin, dir } = screenToRay(clientX, clientY);
+    const hit = pickPillowByRay(origin, dir);
+    if (!hit) return null;
+    return beginGrab(hit, 'cursor');
+  }
+
+  function moveDragScreen(clientX, clientY) {
+    if (!grab || grab.mode !== 'cursor') return;
+    const { origin, dir } = screenToRay(clientX, clientY);
+    const txW = origin.x + dir.x * grab.dist;
+    const tyW = origin.y + dir.y * grab.dist;
+    const tzW = origin.z + dir.z * grab.dist;
+    w2l(txW, tyW, tzW, grab.targetL);
+    // Keep target comfortably inside apartment bounds
+    grab.targetL[0] = Math.max(boundsL.min[0] + 0.14, Math.min(boundsL.max[0] - 0.14, grab.targetL[0]));
+    grab.targetL[1] = Math.max(0.14, Math.min(boundsL.max[1] - 0.18, grab.targetL[1]));
+    grab.targetL[2] = Math.max(boundsL.min[2] + 0.14, Math.min(boundsL.max[2] - 0.14, grab.targetL[2]));
+  }
+
+  function adjustDragDist(delta) {
+    if (!grab) return;
+    grab.dist = Math.max(0.55, Math.min(3.6, grab.dist + delta));
+  }
+
+  function releaseDrag(extraVelW = null) {
+    if (!grab) return null;
+    const pil = grab.pil;
+    const vx = grab.velL[0], vy = grab.velL[1], vz = grab.velL[2];
+    const exL = [0, 0, 0];
+    if (extraVelW) w2l(extraVelW.x, extraVelW.y, extraVelW.z, exL);
+    let tvx = vx * 0.85 + exL[0];
+    let tvy = vy * 0.85 + exL[1] + (Math.hypot(vx, vz) > 0.6 ? 0.85 : 0.15); // Subtle satisfying lob arc!
+    let tvz = vz * 0.85 + exL[2];
+    const spd = Math.hypot(tvx, tvy, tvz);
+    if (spd > 7.8) {
+      const sc = 7.8 / spd;
+      tvx *= sc; tvy *= sc; tvz *= sc;
+    }
+    const subDt = 1 / 240;
+    for (let k = 0; k < 12; k++) {
+      // Blend existing floppy velocity with throw impulse so tumbling feels natural!
+      const p = pil.pCur[k], prev = pil.pPrev[k];
+      const curVx = (p[0] - prev[0]) / subDt;
+      const curVy = (p[1] - prev[1]) / subDt;
+      const curVz = (p[2] - prev[2]) / subDt;
+      prev[0] = p[0] - (curVx * 0.35 + tvx * 0.65) * subDt;
+      prev[1] = p[1] - (curVy * 0.35 + tvy * 0.65) * subDt;
+      prev[2] = p[2] - (curVz * 0.35 + tvz * 0.65) * subDt;
+    }
+    pil.awake = true;
+    pil.stillTime = 0;
+    const msg = spd > 1.8 ? `tossed ${pil.shortName}!` : `dropped ${pil.shortName}`;
+    grab = null;
+    sound.playFoley('pillow');
+    return msg;
+  }
+
+  function toggleDroneCarry(camVelW) {
+    if (grab) {
+      const fwd = cameraEntity.forward;
+      const throwW = new pc.Vec3(
+        fwd.x * 4.6 + (camVelW ? camVelW.x * 0.5 : 0),
+        fwd.y * 4.6 + 1.1 + (camVelW ? camVelW.y * 0.4 : 0),
+        fwd.z * 4.6 + (camVelW ? camVelW.z * 0.5 : 0)
+      );
+      return releaseDrag(throwW);
+    }
+    const hit = pickPillowByRay(cameraEntity.getPosition(), cameraEntity.forward);
+    if (!hit) return null;
+    return beginGrab(hit, 'drone');
+  }
+
+  function resetAll() {
+    grab = null;
+    for (const pil of pillows) {
+      for (let k = 0; k < 12; k++) {
+        pil.pCur[k][0] = pil.pPrev[k][0] = pil.pRest[k][0];
+        pil.pCur[k][1] = pil.pPrev[k][1] = pil.pRest[k][1];
+        pil.pCur[k][2] = pil.pPrev[k][2] = pil.pRest[k][2];
+      }
+      pil.curPos.set(pil.restPos);
+      pil.mesh.setPositions(pil.curPos);
+      if (pil.restNorm.length === pil.curPos.length) pil.mesh.setNormals(pil.restNorm);
+      pil.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+      pil.awake = false;
+      pil.moved = false;
+      pil.stillTime = 0;
+      updateBounds(pil);
+    }
+    return 'pillows reset';
+  }
+
+  function update(dt, camPosW, perfNow) {
+    if (pillows.length === 0) return [];
+    const safeDt = Math.min(dt, 0.033);
+
+    // Track grab velocity & update drone-carry target
+    if (grab) {
+      if (grab.mode === 'drone') {
+        const fwd = cameraEntity.forward;
+        const txW = camPosW.x + fwd.x * grab.dist;
+        const tyW = camPosW.y + fwd.y * grab.dist - 0.08;
+        const tzW = camPosW.z + fwd.z * grab.dist;
+        w2l(txW, tyW, tzW, grab.targetL);
+        grab.targetL[0] = Math.max(boundsL.min[0] + 0.14, Math.min(boundsL.max[0] - 0.14, grab.targetL[0]));
+        grab.targetL[1] = Math.max(0.14, Math.min(boundsL.max[1] - 0.18, grab.targetL[1]));
+        grab.targetL[2] = Math.max(boundsL.min[2] + 0.14, Math.min(boundsL.max[2] - 0.14, grab.targetL[2]));
+      }
+      const invDt = 1 / Math.max(0.008, safeDt);
+      const rawVx = (grab.targetL[0] - grab.prevTargetL[0]) * invDt;
+      const rawVy = (grab.targetL[1] - grab.prevTargetL[1]) * invDt;
+      const rawVz = (grab.targetL[2] - grab.prevTargetL[2]) * invDt;
+      grab.velL[0] = grab.velL[0] * 0.55 + rawVx * 0.45;
+      grab.velL[1] = grab.velL[1] * 0.55 + rawVy * 0.45;
+      grab.velL[2] = grab.velL[2] * 0.55 + rawVz * 0.45;
+      grab.prevTargetL[0] = grab.targetL[0];
+      grab.prevTargetL[1] = grab.targetL[1];
+      grab.prevTargetL[2] = grab.targetL[2];
+    }
+
+    const subSteps = 4;
+    const subDt = safeDt / subSteps;
+    const gravY = -9.8 * subDt * subDt;
+
+    for (let s = 0; s < subSteps; s++) {
+      // 1) Verlet integration + grab tether
+      for (const pil of pillows) {
+        if (!pil.awake) continue;
+        const isHeld = grab && grab.pil === pil;
+        for (let k = 0; k < 12; k++) {
+          const p = pil.pCur[k], prev = pil.pPrev[k];
+          const vx = (p[0] - prev[0]) * 0.992;
+          const vy = (p[1] - prev[1]) * 0.992;
+          const vz = (p[2] - prev[2]) * 0.992;
+          prev[0] = p[0]; prev[1] = p[1]; prev[2] = p[2];
+          p[0] += vx;
+          p[1] += vy + gravY;
+          p[2] += vz;
+        }
+        if (isHeld) {
+          for (const pin of grab.pins) {
+            const p = pil.pCur[pin.idx];
+            const tx = grab.targetL[0] + pin.off[0];
+            const ty = grab.targetL[1] + pin.off[1];
+            const tz = grab.targetL[2] + pin.off[2];
+            p[0] += (tx - p[0]) * 0.55;
+            p[1] += (ty - p[1]) * 0.55;
+            p[2] += (tz - p[2]) * 0.55;
+          }
+        }
+      }
+
+      // 2) Position-Based Distance Constraints (5 iterations for rock-solid floppy softness!)
+      for (let it = 0; it < 5; it++) {
+        for (const pil of pillows) {
+          if (!pil.awake) continue;
+          const cs = pil.constraints;
+          const p = pil.pCur;
+          for (let ci = 0; ci < cs.length; ci++) {
+            const c = cs[ci];
+            const pa = p[c.a], pb = p[c.b];
+            const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
+            const d = Math.hypot(dx, dy, dz);
+            if (d < 1e-6) continue;
+            const corr = ((d - c.len) / d) * 0.5 * c.stiff;
+            const cx = dx * corr, cy = dy * corr, cz = dz * corr;
+            pa[0] += cx; pa[1] += cy; pa[2] += cz;
+            pb[0] -= cx; pb[1] -= cy; pb[2] -= cz;
+          }
+        }
+      }
+
+      // 3) Apartment collisions + Pillow-to-pillow soft stacking repulsion!
+      for (const pil of pillows) {
+        if (!pil.awake) continue;
+        let maxImp = 0;
+        for (let k = 0; k < 12; k++) {
+          const res = collideParticle(pil.pCur[k], pil.pPrev[k], pil.halfThick);
+          if (res.impactSpeed > maxImp) maxImp = res.impactSpeed;
+        }
+        if (maxImp / subDt > 1.1 && perfNow - pil.lastFoleyMs > 180) {
+          pil.lastFoleyMs = perfNow;
+          sound.playFoley('pillow');
+        }
+      }
+      for (let i = 0; i < pillows.length; i++) {
+        const a = pillows[i];
+        for (let j = i + 1; j < pillows.length; j++) {
+          const b = pillows[j];
+          if (!a.awake && !b.awake) continue;
+          const minDist = 0.085;
+          const minD2 = minDist * minDist;
+          for (let ka = 0; ka < 12; ka++) {
+            const pa = a.pCur[ka];
+            for (let kb = 0; kb < 12; kb++) {
+              const pb = b.pCur[kb];
+              const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 > 1e-8 && d2 < minD2) {
+                const d = Math.sqrt(d2);
+                const push = (minDist - d) * 0.35 / d;
+                if (a.awake && b.awake) {
+                  pa[0] -= dx * push; pa[1] -= dy * push; pa[2] -= dz * push;
+                  pb[0] += dx * push; pb[1] += dy * push; pb[2] += dz * push;
+                } else if (a.awake) {
+                  b.awake = true; b.moved = true; b.stillTime = 0;
+                  pa[0] -= dx * push * 1.4; pa[1] -= dy * push * 1.4; pa[2] -= dz * push * 1.4;
+                } else {
+                  a.awake = true; a.moved = true; a.stillTime = 0;
+                  pb[0] += dx * push * 1.4; pb[1] += dy * push * 1.4; pb[2] += dz * push * 1.4;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Update bounds, auto-sleep check, skin meshes, and gather world centers to squish blankets/cushions underneath!
+    const activeWeightsW = [];
+    for (const pil of pillows) {
+      if (pil.moved) activeWeightsW.push(pil.centerW);
+      if (!pil.awake) continue;
+      updateBounds(pil);
+      skinPillowMesh(pil);
+
+      if (!grab || grab.pil !== pil) {
+        let maxSpd = 0;
+        for (let k = 0; k < 12; k++) {
+          const p = pil.pCur[k], prev = pil.pPrev[k];
+          const sp = Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) / subDt;
+          if (sp > maxSpd) maxSpd = sp;
+        }
+        if (maxSpd < 0.04) {
+          pil.stillTime += safeDt;
+          if (pil.stillTime > 0.65) pil.awake = false;
+        } else {
+          pil.stillTime = 0;
+        }
+      }
+    }
+    return activeWeightsW;
+  }
+
+  return {
+    pickPillowByRay,
+    startDragScreen,
+    moveDragScreen,
+    adjustDragDist,
+    releaseDrag,
+    toggleDroneCarry,
+    resetAll,
+    isDragging: () => Boolean(grab),
+    update,
+    count: () => pillows.length,
   };
 }
 
@@ -2021,6 +2839,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   const liveTv = createLiveTvController(device, mats.get('mat_tv_live'));
   const mirrorSys = buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayer.id, mirrorsLayer.id);
   const softSys = createSoftBodySystem(rootEntity, sound);
+  const pillowSys = createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid, sound);
 
   const echoRingMat = mats.get('mat_echo_ring');
   const pcLedMat = mats.get('mat_pc_pwr_led');
@@ -2159,6 +2978,11 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         best = item;
       }
     }
+    const pilHit = pillowSys.pickPillowByRay(origin, dir);
+    if (pilHit && pilHit.dist < bestT) {
+      bestT = pilHit.dist;
+      best = pilHit;
+    }
     const softHit = softSys.pickSoft(origin, dir);
     if (softHit && softHit.dist < bestT) {
       best = softHit;
@@ -2209,6 +3033,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     if (item.id === 'fan') {
       sound.playFoley('switch');
       return `ceiling fan · ${cycleFan()}`;
+    }
+    if (item.id === 'pillow') {
+      return pillowSys.toggleDroneCarry(null);
     }
     if (item.id === 'soft') {
       return softSys.pokeSoft(item);
@@ -2426,10 +3253,11 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       }
     }
 
-    // J) Spatial ambient audio & live soft-body cushion/pillow/blanket physics update
+    // J) Spatial ambient audio + 12-particle Verlet ragdoll pillows + live soft-body blanket/cushion physics
     const camPos = cameraEntity.getPosition();
     sound.update(camPos, wx, fanSpeedMode);
-    softSys.update(safeDt, camPos);
+    const pillowWeightsW = pillowSys.update(safeDt, camPos, perfNow);
+    softSys.update(safeDt, camPos, pillowWeightsW);
 
     // K) Hovering mini cinewhoop FPV drone pose
     drone.root.enabled = true;
@@ -2516,7 +3344,18 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     hoverScreen: (x, y) => pickScreen(x, y),
     hoverCenter: () => pickCenter(),
     interactScreen: (x, y) => activateItem(pickScreen(x, y)),
-    interactCenter: () => activateItem(pickCenter()),
+    interactCenter: (camVelW) => {
+      if (pillowSys.isDragging()) return pillowSys.toggleDroneCarry(camVelW);
+      const hit = pickCenter();
+      if (hit && hit.id === 'pillow') return pillowSys.toggleDroneCarry(camVelW);
+      return activateItem(hit);
+    },
+    startPillowDrag: (x, y) => pillowSys.startDragScreen(x, y),
+    movePillowDrag: (x, y) => pillowSys.moveDragScreen(x, y),
+    adjustPillowDragDist: (d) => pillowSys.adjustDragDist(d),
+    endPillowDrag: () => pillowSys.releaseDrag(),
+    isDraggingPillow: () => pillowSys.isDragging(),
+    resetPillows: () => pillowSys.resetAll(),
     getDebugState: () => ({
       bensonSiteFrames: siteState ? siteState.frames : 0,
       tvMode: liveTv ? liveTv.getMode() : null,

@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live11';
+import { createLiveWorld } from './live_world.js?v=live14';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -1299,10 +1299,23 @@ function bindInputEvents() {
 
     if (e.button === 0 && state.pointerLocked) {
       if (state.viewMode === 'sim' && liveWorld) {
-        const msg = liveWorld.interactCenter();
+        const msg = liveWorld.interactCenter(state.vel);
         if (msg) showToast(msg);
       }
       return;
+    }
+
+    if (e.button === 0 && !state.pointerLocked && state.viewMode === 'sim' && liveWorld) {
+      // Grab & drag throwable ragdoll pillows in BOTH drone & orbit modes!
+      const grabMsg = liveWorld.startPillowDrag(e.clientX, e.clientY);
+      if (grabMsg) {
+        canvas.setPointerCapture(e.pointerId);
+        state.draggingPillow = true;
+        canvas.style.cursor = 'grabbing';
+        setInteractPrompt(null);
+        showToast(grabMsg);
+        return;
+      }
     }
 
     if (state.navMode === 'drone' && e.button === 0 && !state.pointerLocked) {
@@ -1358,10 +1371,15 @@ function bindInputEvents() {
       return;
     }
 
+    if (state.draggingPillow && liveWorld) {
+      liveWorld.movePillowDrag(e.clientX, e.clientY);
+      return;
+    }
+
     if (!state.dragging) {
       if (state.viewMode === 'sim' && liveWorld) {
         const hit = liveWorld.hoverScreen(e.clientX, e.clientY);
-        canvas.style.cursor = hit ? 'pointer' : '';
+        canvas.style.cursor = hit ? (hit.id === 'pillow' ? 'grab' : 'pointer') : '';
         setInteractPrompt(hit);
       } else {
         canvas.style.cursor = '';
@@ -1393,6 +1411,13 @@ function bindInputEvents() {
   const endPointer = (e) => {
     state.touches.delete(e.pointerId);
     if (state.touches.size < 2) state.lastPinchDist = 0;
+    if (state.draggingPillow) {
+      state.draggingPillow = false;
+      canvas.style.cursor = '';
+      const relMsg = liveWorld?.endPillowDrag();
+      if (relMsg) showToast(relMsg);
+      return;
+    }
     if (e.pointerType !== 'touch') {
       const wasClick = state.dragging && !state.dragMoved && state.dragButton === 0;
       state.dragging = false;
@@ -1410,6 +1435,10 @@ function bindInputEvents() {
     (e) => {
       e.preventDefault();
       state.tween = null;
+      if (state.draggingPillow && liveWorld) {
+        liveWorld.adjustPillowDragDist(-Math.sign(e.deltaY) * 0.16);
+        return;
+      }
       if (state.navMode === 'drone' && state.pointerLocked) {
         // Scroll adjusts drone throttle speed while flying!
         const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
@@ -1439,6 +1468,8 @@ function bindInputEvents() {
       showToast(`ceiling fan · ${liveWorld.cycleFan()}`);
     } else if (k === 'm' && !e.ctrlKey && !e.metaKey && liveWorld) {
       showToast(`live mirrors · ${liveWorld.toggleMirrors() ? 'on' : 'off'}`);
+    } else if (k === 'r' && !e.ctrlKey && !e.metaKey && liveWorld) {
+      showToast(liveWorld.resetPillows());
     }
   });
 
