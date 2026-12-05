@@ -5,6 +5,26 @@ const WEATHER_URL =
   '&current=temperature_2m,weather_code,cloud_cover,wind_speed_10m&daily=sunrise,sunset' +
   '&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FNew_York&forecast_days=1';
 
+const FALLBACK_SPOTIFY = {
+  recent: [
+    { name: 'Thirteen', artist: 'RECON', album: 'Graves', art: 'https://i.scdn.co/image/ab67616d00001e02d6ade8d8025478989bc86129' },
+    { name: 'Armageddon', artist: 'RECON', album: 'Welcome To Viper City', art: 'https://i.scdn.co/image/ab67616d00001e023ba35fa9dccaf5664bf29408' },
+    { name: "Hate Bein' Sober", artist: 'Chief Keef, 50 Cent, Wiz Khalifa', album: 'Finally Rich', art: 'https://i.scdn.co/image/ab67616d00001e02a76616abf60ce17491e95891' },
+    { name: 'Kills', artist: 'Chief Keef', album: 'Dedication', art: 'https://i.scdn.co/image/ab67616d00001e020bf717f3a050a1cac9e1c888' },
+  ],
+};
+
+const FALLBACK_LEAGUE = {
+  blurb: 'played 22 aram mayhem games in the last week, went 10-12',
+  recent: [
+    { champion: 'KogMaw', win: false, kills: 7, deaths: 14, assists: 20, damage: 22443, minutes: 15, queue: 'aram mayhem' },
+    { champion: 'Xerath', win: false, kills: 8, deaths: 10, assists: 20, damage: 28252, minutes: 16, queue: 'aram mayhem' },
+    { champion: 'Lillia', win: true, kills: 18, deaths: 11, assists: 29, damage: 81647, minutes: 16, queue: 'aram mayhem' },
+    { champion: 'Swain', win: false, kills: 16, deaths: 16, assists: 33, damage: 31656, minutes: 20, queue: 'aram mayhem' },
+    { champion: 'Nunu', win: true, kills: 10, deaths: 12, assists: 31, damage: 32761, minutes: 13, queue: 'aram mayhem' },
+  ],
+};
+
 const NYC_CLOCK_FMT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
   hour: 'numeric',
@@ -32,6 +52,16 @@ function mulMat3(M, x, y, z) {
     M[1][0] * x + M[1][1] * y + M[1][2] * z,
     M[2][0] * x + M[2][1] * y + M[2][2] * z
   );
+}
+
+async function fetchJsonWithFallback(urls, fallback) {
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { cache: 'no-store' });
+      if (r.ok) return await r.json();
+    } catch { /* try next */ }
+  }
+  return fallback;
 }
 
 // =============================================================================
@@ -121,7 +151,9 @@ function createBensonSiteRenderer() {
   let sun = { sr: 415, ss: 1005 };
   let caption = 'brooklyn · loading sky…';
   let liveTemp = null;
+  let weatherLabel = 'clear';
   let weatherReady = false;
+  let presenceInfo = null;
 
   const WMO = {
     0: ['clear'], 1: ['mostly clear'], 2: ['partly cloudy'], 3: ['overcast'],
@@ -154,6 +186,7 @@ function createBensonSiteRenderer() {
         cloud: Math.max((c.cloud_cover || 20) / 100, rain || snow || fog ? 0.8 : 0),
       });
       liveTemp = Math.round(c.temperature_2m);
+      weatherLabel = label;
       caption = `brooklyn · ${liveTemp}° · ${label}`;
       weatherReady = true;
     } catch {
@@ -163,7 +196,6 @@ function createBensonSiteRenderer() {
     Object.assign(cur, target);
   }
 
-  // Deterministic Brooklyn skyline geometry matching window.js
   const back = [];
   for (let x = 2; x <= 75;) {
     const w = Math.floor(rnd(3, 7)), h = Math.floor(rnd(5, 10));
@@ -247,7 +279,6 @@ function createBensonSiteRenderer() {
         setG(mx - 1, my, ' '); setG(mx + 1, my, ' '); setG(mx, my, mc, C.ink);
       }
     }
-    // Pigeons in fair daylight
     if (!pigeons && n < 0.45 && wet < 0.15 && --nextPigeons <= 0) {
       pigeons = {
         x: -6, y: rnd(3, 7),
@@ -261,7 +292,6 @@ function createBensonSiteRenderer() {
       }
       if (pigeons.x > 86) { pigeons = null; nextPigeons = Math.floor(rnd(180, 420)); }
     }
-    // Skyline silhouettes + rooftop water towers + twinkling windows
     if (cur.fog < 0.6) {
       for (let x = 2; x <= 75; x++) {
         const top = 14 - back[x], col = fogged(faint);
@@ -290,7 +320,6 @@ function createBensonSiteRenderer() {
       if (w.r < litFrac) setG(w.x, w.y, n > 0.4 ? '#' : '"', fogged(C.warm));
       else if (n < 0.5) setG(w.x, w.y, '.', fogged(faint));
     }
-    // Rain / snow
     const slant = clamp(0.18 + cur.wind / 35, 0.18, 0.9);
     const rainInk = mix('#9eabb3', '#7f8d96', n);
     for (const r of streaks) {
@@ -311,13 +340,11 @@ function createBensonSiteRenderer() {
       if (pile[x] < 0.15 || x === 38 || x === 39) continue;
       plotY(x, 15 - pile[x], C.soft);
     }
-    // Sash window frame
     boxG(0, 0, W - 1, H - 1, '=', '|', '+', C.frame);
     boxG(1, 1, W - 2, H - 2, '-', '|', '+', C.frame);
     for (const x of [38, 39]) { vline(x, 2, H - 3, '|', C.frame); setG(x, 1, '+', C.frame); setG(x, H - 2, '+', C.frame); }
   }
 
-  // Canvas 1024x432 (exact 21:9 ultrawide!)
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 432;
@@ -328,12 +355,10 @@ function createBensonSiteRenderer() {
     const cw = canvas.width;
     const chH = canvas.height;
 
-    // 1. Subtle Chrome dark top tab bar + address bar (y = 0..42)
     ctx.fillStyle = '#202124';
     ctx.fillRect(0, 0, cw, 22);
     ctx.fillStyle = '#323639';
     ctx.fillRect(0, 22, cw, 22);
-    // Active Chrome tab "benson perry"
     ctx.fillStyle = '#323639';
     ctx.fillRect(10, 4, 156, 18);
     ctx.fillStyle = '#f8f7f4';
@@ -341,27 +366,20 @@ function createBensonSiteRenderer() {
     ctx.fillStyle = '#e8eaed';
     ctx.font = '11px system-ui, -apple-system, sans-serif';
     ctx.fillText('benson perry', 32, 16);
-    // Inactive tabs
     ctx.fillStyle = '#9aa0a6';
     ctx.fillText('bensonperry.com/apt', 180, 16);
     ctx.fillText('github · benson', 320, 16);
-    // Window controls
-    ctx.fillStyle = '#9aa0a6';
     ctx.fillText('—    □    ✕', cw - 72, 15);
-    // URL omnibox
     ctx.fillStyle = '#202124';
     ctx.fillRect(72, 25, 420, 16);
     ctx.fillStyle = '#bdc1c6';
-    ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('←   →   ↻', 14, 37);
     ctx.fillStyle = '#e8eaed';
     ctx.fillText('https://bensonperry.com', 86, 37);
 
-    // 2. Warm vellum bensonperry.com page body (y = 44..404)
     ctx.fillStyle = '#f8f7f4';
     ctx.fillRect(0, 44, cw, chH - 72);
 
-    // Left main column: Header + Live Animated Brooklyn ASCII Window!
     const lx = 34;
     ctx.fillStyle = '#111111';
     ctx.font = '400 24px Georgia, "Times New Roman", serif';
@@ -370,7 +388,6 @@ function createBensonSiteRenderer() {
     ctx.font = '400 12px Georgia, "Times New Roman", serif';
     ctx.fillText('ideas both good and bad', lx, 95);
 
-    // Nav links with subtle underlines
     const navItems = ['email', 'linkedin', 'twitter', 'github', 'store', 'resume [.md]'];
     let nx = lx;
     ctx.font = '400 12.5px Georgia, "Times New Roman", serif';
@@ -383,7 +400,6 @@ function createBensonSiteRenderer() {
       nx += tw + 16;
     }
 
-    // Live 78x17 ASCII Brooklyn Window (exact window.js character grid!)
     const wx0 = lx;
     const wy0 = 136;
     const cellW = 7.25;
@@ -399,13 +415,11 @@ function createBensonSiteRenderer() {
         ctx.fillText(c, wx0 + x * cellW, py);
       }
     }
-    // Live weather caption under window
     ctx.fillStyle = '#9a9288';
     ctx.font = '10.5px "Courier New", Courier, monospace';
     const capW = ctx.measureText(caption).width;
     ctx.fillText(caption, wx0 + W * cellW - capW, wy0 + H * cellH + 8);
 
-    // Subtle footer row of recent listens album swatches under window
     ctx.fillStyle = '#767676';
     ctx.font = '10.5px Georgia, serif';
     ctx.fillText('recent listens', lx, 372);
@@ -417,7 +431,6 @@ function createBensonSiteRenderer() {
       ctx.strokeRect(lx + i * 26 + 0.5, 378.5, 19, 19);
     }
 
-    // Right column (ultrawide view): Projects & Thoughts straight from bensonperry.com!
     const rx = 632;
     ctx.fillStyle = '#767676';
     ctx.font = '11px Georgia, serif';
@@ -497,27 +510,34 @@ function createBensonSiteRenderer() {
       ry += 18;
     }
 
-    // 3. Dark Windows 11 taskbar at bottom (y = 404..432) with live NYC clock
+    // Dark Windows 11 taskbar with live NYC clock & live PC presence dot!
     ctx.fillStyle = '#181a1f';
     ctx.fillRect(0, chH - 28, cw, 28);
     ctx.fillStyle = '#2d3139';
     ctx.fillRect(0, chH - 28, cw, 1);
-    // Centered pinned app icons
     const iconCols = ['#38bdf8', '#facc15', '#34d399', '#fb7185', '#a78bfa'];
     for (let i = 0; i < iconCols.length; i++) {
       ctx.fillStyle = iconCols[i];
       ctx.fillRect(cw * 0.5 - 66 + i * 28, chH - 20, 14, 13);
     }
+    if (presenceInfo) {
+      ctx.fillStyle = presenceInfo.active ? '#34d399' : '#71717a';
+      ctx.beginPath();
+      ctx.arc(22, chH - 14, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '10.5px system-ui, sans-serif';
+      const label = presenceInfo.app === 'league' ? 'playing league' : presenceInfo.app === 'spotify' ? 'listening · spotify' : presenceInfo.active ? 'online at desk' : 'away';
+      ctx.fillText(label, 32, chH - 10);
+    }
     const nowT = getNycTimeDetailed();
     const h12 = nowT.h % 12 || 12;
     const ampm = nowT.h >= 12 ? 'PM' : 'AM';
-    const timeStr = `${h12}:${String(nowT.m).padStart(2, '0')} ${ampm}`;
     ctx.fillStyle = '#e8eaed';
     ctx.font = '11px system-ui, sans-serif';
-    ctx.fillText(timeStr, cw - 66, chH - 10);
+    ctx.fillText(`${h12}:${String(nowT.m).padStart(2, '0')} ${ampm}`, cw - 66, chH - 10);
   }
 
-  // Warm up 45 ticks so clouds & sky are already populated on frame 1
   setLight(getNycTimeDetailed().minutesOfDay);
   Object.assign(cur, target);
   for (let i = 0; i < 45; i++) stepSky();
@@ -528,12 +548,705 @@ function createBensonSiteRenderer() {
   return {
     canvas,
     drawFullMonitor,
-    getWeather: () => ({ ...cur, temp: liveTemp, caption, ready: weatherReady }),
+    setPresence: (p) => { presenceInfo = p; },
+    getWeather: () => ({ ...cur, temp: liveTemp, label: weatherLabel, caption, ready: weatherReady }),
   };
 }
 
 // =============================================================================
-// 2. CUTE HOVERING MINI CINEWHOOP FPV DRONE (visible ONLY inside real mirrors!)
+// 2. LIVE BROOKLYN WEATHER WINDOWS (Real sky, clouds, rain/snow, lit brownstones)
+// =============================================================================
+function createBrooklynWindowRenderer(device, winMats) {
+  if (!winMats || winMats.length === 0) return null;
+  const W = 384;
+  const H = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  // Deterministic Brooklyn buildings across Eckford St + window grid
+  const buildings = [
+    { x: 0, w: 68, h: 152, col: '#5c4b44', wins: [] },
+    { x: 66, w: 74, h: 184, col: '#69564e', wins: [] },
+    { x: 138, w: 62, h: 138, col: '#544a46', wins: [] },
+    { x: 198, w: 86, h: 196, col: '#64524a', wins: [] },
+    { x: 282, w: 56, h: 158, col: '#594b45', wins: [] },
+    { x: 336, w: 54, h: 174, col: '#635149', wins: [] },
+  ];
+  for (const b of buildings) {
+    for (let wy = H - b.h + 18; wy < H - 14; wy += 24) {
+      for (let wx = b.x + 10; wx < b.x + b.w - 14; wx += 18) {
+        b.wins.push({ x: wx, y: wy, lit: Math.random() });
+      }
+    }
+  }
+  const clouds = [...Array(7)].map((_, i) => ({
+    x: i * 64 + Math.random() * 25,
+    y: 34 + (i % 3) * 38 + Math.random() * 16,
+    rx: 46 + (i % 3) * 20,
+    ry: 16 + (i % 2) * 8,
+    sp: 0.35 + (i % 4) * 0.14,
+  }));
+  const rainDrops = [...Array(65)].map(() => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    len: 14 + Math.random() * 14,
+    v: 10 + Math.random() * 8,
+  }));
+  const snowFlakes = [...Array(55)].map(() => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    r: 1.5 + Math.random() * 2.2,
+    v: 1.4 + Math.random() * 1.8,
+    ph: Math.random() * 6.28,
+  }));
+  const stars = [...Array(42)].map(() => ({
+    x: Math.random() * W,
+    y: Math.random() * (H * 0.52),
+    r: 0.8 + Math.random() * 1.4,
+    ph: Math.random() * 6.28,
+  }));
+
+  const lerpC = (a, b, t) => [
+    Math.round(a[0] + (b[0] - a[0]) * t),
+    Math.round(a[1] + (b[1] - a[1]) * t),
+    Math.round(a[2] + (b[2] - a[2]) * t),
+  ];
+  const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+  function draw(wx, tSec) {
+    const n = Math.max(0, Math.min(1, wx.night || 0));
+    const dk = Math.max(0, Math.min(1, wx.dusk || 0));
+    const cl = Math.max(0, Math.min(1, wx.cloud || 0.3));
+    const rain = wx.rain || 0;
+    const snow = wx.snow || 0;
+    const wind = wx.wind || 6;
+
+    // Sky top & horizon colors smoothly interpolated across day -> dusk -> night + overcast
+    let topDay = lerpC([104, 166, 228], [134, 148, 162], cl * 0.8);
+    let botDay = lerpC([198, 224, 246], [176, 184, 192], cl * 0.75);
+    let topCol = lerpC(topDay, [16, 24, 52], n);
+    let botCol = lerpC(botDay, [34, 42, 74], n);
+    if (dk > 0.05) {
+      topCol = lerpC(topCol, [88, 66, 118], dk * 0.65);
+      botCol = lerpC(botCol, [242, 146, 86], dk * 0.82);
+    }
+
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, rgb(topCol));
+    grad.addColorStop(0.68, rgb(botCol));
+    grad.addColorStop(1, rgb(lerpC(botCol, [50, 48, 52], 0.45)));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Stars at night
+    if (n > 0.35 && cl < 0.85) {
+      for (const st of stars) {
+        const a = (n - 0.35) * (1 - cl * 0.9) * (0.55 + 0.45 * Math.sin(tSec * 2.2 + st.ph));
+        ctx.fillStyle = `rgba(244,248,255,${a.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Soft drifting clouds
+    const cAlpha = Math.max(0.08, Math.min(0.75, cl * 0.78));
+    const cloudRgb = lerpC(lerpC([248, 250, 255], [250, 196, 152], dk * 0.75), [62, 72, 96], n * 0.85);
+    ctx.fillStyle = `rgba(${cloudRgb[0]},${cloudRgb[1]},${cloudRgb[2]},${cAlpha.toFixed(2)})`;
+    for (const c of clouds) {
+      c.x = (c.x + c.sp * (0.4 + wind * 0.08)) % (W + 140);
+      const cx = c.x - 70;
+      ctx.beginPath();
+      ctx.ellipse(cx, c.y, c.rx, c.ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + c.rx * 0.45, c.y + 4, c.rx * 0.65, c.ry * 0.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Brooklyn street brownstone / brick facades across Eckford St
+    const bShade = 1.0 - 0.62 * n;
+    for (const b of buildings) {
+      const r0 = Math.round(parseInt(b.col.slice(1, 3), 16) * bShade);
+      const g0 = Math.round(parseInt(b.col.slice(3, 5), 16) * bShade);
+      const b0 = Math.round(parseInt(b.col.slice(5, 7), 16) * bShade);
+      ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
+      ctx.fillRect(b.x, H - b.h, b.w - 2, b.h);
+      // Rooftop cornice lip
+      ctx.fillStyle = `rgb(${Math.max(12, r0 - 18)},${Math.max(12, g0 - 18)},${Math.max(12, b0 - 18)})`;
+      ctx.fillRect(b.x - 1, H - b.h - 4, b.w, 6);
+      // Apartment windows (warm amber glow at dusk/night, subtle glass reflections by day)
+      const litThresh = 0.08 + 0.55 * n + 0.22 * dk;
+      for (const w of b.wins) {
+        if (w.lit < litThresh) {
+          ctx.fillStyle = n > 0.35 ? 'rgba(255, 212, 132, 0.92)' : 'rgba(252, 224, 168, 0.58)';
+        } else {
+          ctx.fillStyle = n > 0.4 ? 'rgba(18, 22, 34, 0.78)' : 'rgba(116, 138, 158, 0.55)';
+        }
+        ctx.fillRect(w.x, w.y, 10, 15);
+      }
+    }
+
+    // Green Brooklyn street trees silhouette along bottom edge
+    ctx.fillStyle = n > 0.5 ? 'rgba(22, 42, 28, 0.95)' : 'rgba(56, 94, 52, 0.92)';
+    for (let tx = 20; tx < W + 20; tx += 52) {
+      ctx.beginPath();
+      ctx.arc(tx, H - 14, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Live rain streaks when raining in Brooklyn
+    if (rain > 0.08) {
+      ctx.strokeStyle = `rgba(216, 232, 246, ${(0.28 + rain * 0.42).toFixed(2)})`;
+      ctx.lineWidth = 1.4;
+      const slant = 3.5 + wind * 0.25;
+      ctx.beginPath();
+      for (const d of rainDrops) {
+        d.y += d.v;
+        d.x -= slant * 0.6;
+        if (d.y > H) { d.y = -20; d.x = Math.random() * (W + 80); }
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x - slant, d.y + d.len);
+      }
+      ctx.stroke();
+    }
+
+    // Live drifting snow flurries when snowing in Brooklyn
+    if (snow > 0.08) {
+      ctx.fillStyle = 'rgba(248, 252, 255, 0.85)';
+      for (const f of snowFlakes) {
+        f.y += f.v;
+        f.x += Math.sin(tSec * 1.4 + f.ph) * 0.9 + wind * 0.05;
+        if (f.y > H) { f.y = -6; f.x = Math.random() * W; }
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const tex = new pc.Texture(device, {
+    name: 'live-brooklyn-windows',
+    width: W,
+    height: H,
+    format: pc.PIXELFORMAT_SRGBA8 ?? pc.PIXELFORMAT_RGBA8,
+    magFilter: pc.FILTER_LINEAR,
+    minFilter: pc.FILTER_LINEAR,
+    addressU: pc.ADDRESS_CLAMP_TO_EDGE,
+    addressV: pc.ADDRESS_CLAMP_TO_EDGE,
+    mipmaps: false,
+    flipY: false,
+  });
+
+  draw({ night: 0, dusk: 0, cloud: 0.3, rain: 0, snow: 0, wind: 6 }, 0);
+  tex.setSource(canvas);
+  for (const m of winMats) {
+    m.diffuseMap = tex;
+    m.emissiveMap = tex;
+    m.emissive.set(0.88, 0.90, 0.94);
+    m.update();
+  }
+
+  let lastMs = 0;
+  return {
+    update: (wx, tSec, perfNow) => {
+      if (perfNow - lastMs < 130) return;
+      lastMs = perfNow;
+      draw(wx, tSec);
+      tex.upload();
+      const emScale = 0.92 - 0.25 * (wx.night || 0);
+      for (const m of winMats) {
+        m.emissive.set(emScale, emScale, emScale + 0.02);
+        m.update();
+      }
+    },
+  };
+}
+
+// =============================================================================
+// 3. INTERACTIVE LG OLED 55" TV (Spotify Visualizer / League Match Card / Fireplace / Off)
+// =============================================================================
+function createLiveTvController(device, tvMat) {
+  if (!tvMat) return null;
+  const W = 640;
+  const H = 360;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const MODES = ['spotify', 'league', 'fireplace', 'off'];
+  let modeIdx = 0; // Start on sleek Spotify Recent Listens OLED dashboard!
+  let spotify = FALLBACK_SPOTIFY;
+  let league = FALLBACK_LEAGUE;
+  const artImgs = new Map();
+
+  function preloadArt(list) {
+    for (const item of list || []) {
+      if (!item.art || artImgs.has(item.art)) continue;
+      const im = new Image();
+      im.crossOrigin = 'anonymous';
+      im.onload = () => artImgs.set(item.art, im);
+      im.src = item.art;
+    }
+  }
+
+  Promise.all([
+    fetchJsonWithFallback(['../spotify-history.json', 'https://bensonperry.com/spotify-history.json'], FALLBACK_SPOTIFY),
+    fetchJsonWithFallback(['../league-history.json', 'https://bensonperry.com/league-history.json'], FALLBACK_LEAGUE),
+  ]).then(([sp, lg]) => {
+    if (sp && Array.isArray(sp.recent) && sp.recent.length) spotify = sp;
+    if (lg && Array.isArray(lg.recent) && lg.recent.length) league = lg;
+    preloadArt(spotify.recent);
+  });
+  preloadArt(spotify.recent);
+
+  const embers = [...Array(36)].map(() => ({
+    x: 110 + Math.random() * 420,
+    y: 220 + Math.random() * 130,
+    vy: 0.6 + Math.random() * 1.4,
+    r: 1.5 + Math.random() * 2.5,
+    ph: Math.random() * 6.28,
+  }));
+
+  function draw(tSec, presence) {
+    const mode = MODES[modeIdx];
+    ctx.fillStyle = '#090a0d';
+    ctx.fillRect(0, 0, W, H);
+
+    if (mode === 'off') {
+      // Glossy OLED obsidian screen with subtle standby indicator dot
+      const g = ctx.createLinearGradient(0, 0, W, H);
+      g.addColorStop(0, '#101218');
+      g.addColorStop(0.5, '#08090c');
+      g.addColorStop(1, '#12151c');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.7)';
+      ctx.beginPath();
+      ctx.arc(W - 18, H - 14, 3, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (mode === 'spotify') {
+      const g = ctx.createLinearGradient(0, 0, W, H);
+      g.addColorStop(0, '#0e1713');
+      g.addColorStop(0.55, '#0c1014');
+      g.addColorStop(1, '#110f16');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+
+      const tracks = spotify.recent || [];
+      const top = tracks[0] || FALLBACK_SPOTIFY.recent[0];
+
+      // Header
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.arc(38, 36, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#a7f3d0';
+      ctx.font = '600 13px system-ui, sans-serif';
+      const statusTxt = presence && presence.app === 'spotify' ? 'NOW PLAYING ON SPOTIFY' : 'RECENT LISTENS · SPOTIFY';
+      ctx.fillText(statusTxt, 52, 41);
+      ctx.fillStyle = '#64748b';
+      ctx.font = '12px ui-monospace, monospace';
+      ctx.fillText('CLICK TV TO SWITCH', W - 168, 41);
+
+      // Album cover art box
+      const ax = 36, ay = 64, asz = 168;
+      const im = artImgs.get(top.art);
+      if (im) {
+        ctx.drawImage(im, ax, ay, asz, asz);
+      } else {
+        const ag = ctx.createLinearGradient(ax, ay, ax + asz, ay + asz);
+        ag.addColorStop(0, '#1f2937');
+        ag.addColorStop(1, '#14532d');
+        ctx.fillStyle = ag;
+        ctx.fillRect(ax, ay, asz, asz);
+        ctx.fillStyle = '#86efac';
+        ctx.font = '600 42px Georgia, serif';
+        ctx.fillText('♫', ax + 64, ay + 100);
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(ax, ay, asz, asz);
+
+      // Hero track metadata
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 30px Georgia, serif';
+      ctx.fillText(String(top.name || '').slice(0, 22), 228, 108);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '400 18px system-ui, sans-serif';
+      ctx.fillText(String(top.artist || '').slice(0, 32), 228, 138);
+      ctx.fillStyle = '#64748b';
+      ctx.font = '400 14px system-ui, sans-serif';
+      ctx.fillText(String(top.album || '').slice(0, 36), 228, 162);
+
+      // Recent queue list on right
+      let qy = 198;
+      for (let i = 1; i < Math.min(4, tracks.length); i++) {
+        const tr = tracks[i];
+        ctx.fillStyle = 'rgba(255,255,255,0.05)';
+        ctx.fillRect(228, qy - 16, 376, 22);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '13px system-ui, sans-serif';
+        ctx.fillText(`${i + 1}.  ${tr.name} — ${tr.artist}`.slice(0, 48), 236, qy);
+        qy += 26;
+      }
+
+      // Smooth animated 28-bar retro VU audio visualizer along bottom!
+      const nBars = 28;
+      const bw = 15;
+      const gap = 5;
+      const vx0 = 36;
+      const vyBase = H - 28;
+      for (let i = 0; i < nBars; i++) {
+        const wave =
+          0.35 +
+          0.35 * Math.sin(tSec * 4.2 + i * 0.55) +
+          0.25 * Math.cos(tSec * 6.8 - i * 0.85) +
+          0.15 * Math.sin(tSec * 2.1 + i * 0.25);
+        const bh = Math.max(8, Math.round(Math.max(0.08, Math.min(1, wave)) * 58));
+        const bg = ctx.createLinearGradient(0, vyBase - bh, 0, vyBase);
+        bg.addColorStop(0, '#34d399');
+        bg.addColorStop(1, '#059669');
+        ctx.fillStyle = bg;
+        ctx.fillRect(vx0 + i * (bw + gap), vyBase - bh, bw, bh);
+      }
+      return;
+    }
+
+    if (mode === 'league') {
+      const g = ctx.createLinearGradient(0, 0, W, H);
+      g.addColorStop(0, '#09111f');
+      g.addColorStop(1, '#140f1d');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '700 13px system-ui, sans-serif';
+      ctx.fillText('LEAGUE OF LEGENDS · RECENT GAMES', 34, 38);
+      ctx.fillStyle = '#64748b';
+      ctx.font = '12px ui-monospace, monospace';
+      ctx.fillText('CLICK TV TO SWITCH', W - 168, 38);
+
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '400 20px Georgia, serif';
+      ctx.fillText(String(league.blurb || 'recent league matches'), 34, 70);
+
+      const games = (league.recent || []).slice(0, 5);
+      let gy = 96;
+      for (const gm of games) {
+        const win = Boolean(gm.win);
+        ctx.fillStyle = win ? 'rgba(34, 197, 94, 0.14)' : 'rgba(239, 68, 68, 0.14)';
+        ctx.fillRect(34, gy, W - 68, 42);
+        ctx.fillStyle = win ? '#22c55e' : '#ef4444';
+        ctx.fillRect(34, gy, 5, 42);
+
+        ctx.font = '700 13px ui-monospace, monospace';
+        ctx.fillText(win ? 'WIN' : 'LOSS', 50, gy + 26);
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '600 16px system-ui, sans-serif';
+        ctx.fillText(String(gm.champion || '?'), 108, gy + 26);
+
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '15px ui-monospace, monospace';
+        ctx.fillText(`${gm.kills}/${gm.deaths}/${gm.assists}`, 248, gy + 26);
+
+        // Damage bar
+        const dmgFrac = Math.min(1, (gm.damage || 15000) / 85000);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(360, gy + 15, 130, 12);
+        ctx.fillStyle = win ? '#38bdf8' : '#f59e0b';
+        ctx.fillRect(360, gy + 15, Math.round(130 * dmgFrac), 12);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '12px ui-monospace, monospace';
+        ctx.fillText(`${Math.round((gm.damage || 0) / 1000)}k dmg · ${gm.minutes || 15}m`, 502, gy + 26);
+        gy += 48;
+      }
+      return;
+    }
+
+    // Mode: Cozy fireplace / ambient embers
+    const fg = ctx.createRadialGradient(W * 0.5, H * 0.85, 20, W * 0.5, H * 0.72, 340);
+    fg.addColorStop(0, '#ff9f1c');
+    fg.addColorStop(0.35, '#d9480f');
+    fg.addColorStop(0.75, '#421308');
+    fg.addColorStop(1, '#0a0606');
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, 0, W, H);
+    // Animated flame tongues
+    for (let i = 0; i < 9; i++) {
+      const fx = 140 + i * 45 + Math.sin(tSec * 3.8 + i * 1.7) * 12;
+      const fh = 95 + 48 * Math.sin(tSec * 5.2 + i * 2.1);
+      const flg = ctx.createRadialGradient(fx, H - 55, 4, fx, H - 55 - fh * 0.35, fh);
+      flg.addColorStop(0, 'rgba(255, 245, 175, 0.92)');
+      flg.addColorStop(0.45, 'rgba(255, 120, 18, 0.65)');
+      flg.addColorStop(1, 'rgba(255, 40, 0, 0)');
+      ctx.fillStyle = flg;
+      ctx.beginPath();
+      ctx.ellipse(fx, H - 55 - fh * 0.25, 36, fh * 0.68, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Charred fireplace logs
+    ctx.fillStyle = '#1e100a';
+    ctx.fillRect(120, H - 54, 400, 26);
+    ctx.fillRect(160, H - 72, 320, 22);
+    // Rising glowing embers
+    for (const e of embers) {
+      e.y -= e.vy;
+      e.x += Math.sin(tSec * 2.5 + e.ph) * 0.7;
+      if (e.y < 24) { e.y = H - 65; e.x = 130 + Math.random() * 380; }
+      ctx.fillStyle = 'rgba(255, 220, 110, 0.85)';
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new pc.Texture(device, {
+    name: 'live-oled-tv',
+    width: W,
+    height: H,
+    format: pc.PIXELFORMAT_SRGBA8 ?? pc.PIXELFORMAT_RGBA8,
+    magFilter: pc.FILTER_LINEAR,
+    minFilter: pc.FILTER_LINEAR,
+    addressU: pc.ADDRESS_CLAMP_TO_EDGE,
+    addressV: pc.ADDRESS_CLAMP_TO_EDGE,
+    mipmaps: false,
+    flipY: false,
+  });
+
+  draw(0, null);
+  tex.setSource(canvas);
+  tvMat.diffuseMap = tex;
+  tvMat.emissiveMap = tex;
+  tvMat.emissive.set(1.0, 1.0, 1.0);
+  tvMat.update();
+
+  let lastMs = 0;
+  return {
+    cycleMode: () => {
+      modeIdx = (modeIdx + 1) % MODES.length;
+      const m = MODES[modeIdx];
+      tvMat.emissive.set(m === 'off' ? 0.15 : 1.0, m === 'off' ? 0.15 : 1.0, m === 'off' ? 0.18 : 1.0);
+      tvMat.update();
+      lastMs = 0;
+      return m;
+    },
+    getMode: () => MODES[modeIdx],
+    getSpotifyTracks: () => spotify.recent || [],
+    getArtImage: (url) => artImgs.get(url) || null,
+    update: (tSec, perfNow, presence) => {
+      if (perfNow - lastMs < 95) return;
+      lastMs = perfNow;
+      draw(tSec, presence);
+      tex.upload();
+    },
+  };
+}
+
+// =============================================================================
+// 4. PROCEDURAL SPATIAL AMBIENT SOUNDSCAPE (Web Audio API, muted by default)
+// =============================================================================
+function createSpatialSoundscape(collisionGrid) {
+  let ctx = null;
+  let master = null;
+  let enabled = false;
+  let sources = null;
+  const R = collisionGrid && collisionGrid.R_l2w;
+
+  function toW(u, y, w) {
+    return R ? mulMat3(R, u, y, w) : new pc.Vec3(u, y, w);
+  }
+
+  function makeNoiseBuffer(audioCtx, type = 'pink') {
+    const len = audioCtx.sampleRate * 3;
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      if (type === 'brown') {
+        b0 = (b0 + 0.02 * white) / 1.02;
+        data[i] = b0 * 2.8;
+      } else {
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.05;
+        b6 = white * 0.115926;
+      }
+    }
+    return buf;
+  }
+
+  function initAudio() {
+    if (ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = 0.0;
+    master.connect(ctx.destination);
+
+    const pinkBuf = makeNoiseBuffer(ctx, 'pink');
+    const brownBuf = makeNoiseBuffer(ctx, 'brown');
+
+    const mkLoop = (buf, filterType, freq, q = 0.8) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const flt = ctx.createBiquadFilter();
+      flt.type = filterType;
+      flt.frequency.value = freq;
+      flt.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.value = 0.0;
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(master);
+      src.start();
+      return { g, flt };
+    };
+
+    // 1. Outdoor Brooklyn street hum + rain-reactive hiss near living West & bedroom East windows
+    const street = mkLoop(brownBuf, 'lowpass', 240, 0.7);
+    const rain = mkLoop(pinkBuf, 'bandpass', 1800, 0.65);
+    // 2. Coway air purifier & ceiling fan soft airflow
+    const airflow = mkLoop(pinkBuf, 'bandpass', 420, 0.9);
+    // 3. Kitchen fridge soft 60Hz/120Hz hum
+    const fridgeGain = ctx.createGain();
+    fridgeGain.gain.value = 0.0;
+    const fFlt = ctx.createBiquadFilter();
+    fFlt.type = 'lowpass';
+    fFlt.frequency.value = 180;
+    fridgeGain.connect(fFlt);
+    fFlt.connect(master);
+    for (const [hz, amp] of [[60, 0.035], [120, 0.014]]) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = hz;
+      const og = ctx.createGain();
+      og.gain.value = amp;
+      o.connect(og);
+      og.connect(fridgeGain);
+      o.start();
+    }
+    // 4. Office desk speakers ultra-soft warm lo-fi ambient chord pad
+    const deskGain = ctx.createGain();
+    deskGain.gain.value = 0.0;
+    const dFlt = ctx.createBiquadFilter();
+    dFlt.type = 'lowpass';
+    dFlt.frequency.value = 520;
+    deskGain.connect(dFlt);
+    dFlt.connect(master);
+    for (const hz of [130.81, 164.81, 196.0, 246.94]) {
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = hz;
+      const og = ctx.createGain();
+      og.gain.value = 0.008;
+      o.connect(og);
+      og.connect(deskGain);
+      o.start();
+    }
+
+    sources = {
+      street,
+      rain,
+      airflow,
+      fridgeGain,
+      deskGain,
+      posWinW: toW(-6.1, 1.5, 0.2),
+      posWinE: toW(7.8, 1.5, 0.1),
+      posFridge: toW(-3.18, 0.9, -0.95),
+      posCoway: toW(4.88, 0.3, 1.48),
+      posFan: toW(-4.75, 2.5, 0.2),
+      posDesk: toW(2.85, 0.95, -0.94),
+    };
+  }
+
+  function playFoley(kind) {
+    if (!enabled || !ctx) return;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.connect(g);
+    g.connect(master);
+    if (kind === 'alexa') {
+      o.type = 'sine';
+      o.frequency.setValueAtTime(523.25, now);
+      o.frequency.exponentialRampToValueAtTime(783.99, now + 0.14);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.14, now + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.42);
+      o.start(now);
+      o.stop(now + 0.45);
+    } else if (kind === 'switch') {
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(360, now);
+      o.frequency.exponentialRampToValueAtTime(140, now + 0.04);
+      g.gain.setValueAtTime(0.16, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      o.start(now);
+      o.stop(now + 0.06);
+    } else {
+      o.type = 'sine';
+      o.frequency.setValueAtTime(640, now);
+      o.frequency.exponentialRampToValueAtTime(420, now + 0.06);
+      g.gain.setValueAtTime(0.09, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      o.start(now);
+      o.stop(now + 0.09);
+    }
+  }
+
+  function falloff(pos, target, radius) {
+    const d = pos.distance(target);
+    return Math.max(0, 1 - d / radius) ** 2;
+  }
+
+  return {
+    toggle: () => {
+      initAudio();
+      if (!ctx) return false;
+      enabled = !enabled;
+      if (enabled && ctx.state === 'suspended') ctx.resume();
+      const now = ctx.currentTime;
+      master.gain.cancelScheduledValues(now);
+      master.gain.linearRampToValueAtTime(enabled ? 0.55 : 0.0, now + 0.25);
+      return enabled;
+    },
+    isEnabled: () => enabled,
+    playFoley,
+    update: (camPos, wx, fanSpeedMode) => {
+      if (!enabled || !ctx || !sources) return;
+      const now = ctx.currentTime;
+      const winNear = Math.max(falloff(camPos, sources.posWinW, 4.8), falloff(camPos, sources.posWinE, 4.8));
+      const fridgeNear = falloff(camPos, sources.posFridge, 3.2);
+      const airNear = Math.max(
+        falloff(camPos, sources.posCoway, 3.4) * 0.7,
+        fanSpeedMode > 0 ? falloff(camPos, sources.posFan, 4.5) * (fanSpeedMode === 2 ? 0.95 : 0.42) : 0
+      );
+      const deskNear = falloff(camPos, sources.posDesk, 3.6);
+      sources.street.g.gain.setTargetAtTime(0.05 + winNear * 0.14, now, 0.15);
+      sources.rain.g.gain.setTargetAtTime((wx.rain || 0) * (0.04 + winNear * 0.22), now, 0.15);
+      sources.airflow.g.gain.setTargetAtTime(0.02 + airNear * 0.12, now, 0.15);
+      sources.fridgeGain.gain.setTargetAtTime(fridgeNear * 0.75, now, 0.15);
+      sources.deskGain.gain.setTargetAtTime(deskNear * 0.45, now, 0.15);
+    },
+  };
+}
+
+// =============================================================================
+// 5. CUTE HOVERING MINI CINEWHOOP FPV DRONE (visible ONLY inside real mirrors!)
 // =============================================================================
 function buildCinewhoopDroneEntity(app, droneLayerId) {
   const root = new pc.Entity('fpv-drone-self');
@@ -552,7 +1265,7 @@ function buildCinewhoopDroneEntity(app, droneLayerId) {
   };
 
   const matCarbon = mkMat(0.11, 0.12, 0.14, 0.40, 0.35);
-  const matDuct = mkMat(0.10, 0.80, 0.68, 0.32, 0.15, [0.04, 0.22, 0.19]); // teal-mint cinewhoop prop guards!
+  const matDuct = mkMat(0.10, 0.80, 0.68, 0.32, 0.15, [0.04, 0.22, 0.19]);
   const matLens = mkMat(0.04, 0.06, 0.12, 0.05, 0.6);
   const matEye = mkMat(0.35, 0.95, 1.0, 0.1, 0.0, [0.45, 0.95, 1.0]);
   const matHeadlight = mkMat(1.0, 0.96, 0.85, 0.1, 0.0, [1.0, 0.92, 0.72]);
@@ -571,20 +1284,15 @@ function buildCinewhoopDroneEntity(app, droneLayerId) {
     return e;
   };
 
-  // Central beveled carbon-fiber fuselage pod + top LiPo battery pack
   addPart('drone-core', 'box', [0, 0, 0], [0.095, 0.032, 0.110], matCarbon);
   addPart('drone-lipo', 'box', [0, 0.024, 0.008], [0.064, 0.022, 0.078], matCarbon);
-  // Cute forward-facing FPV camera snout (`-Z` is forward in PlayCanvas camera space!)
   const camLens = addPart('drone-lens', 'cylinder', [0, 0.004, -0.058], [0.028, 0.020, 0.028], matLens);
   camLens.setLocalEulerAngles(90, 0, 0);
-  // Warm front LED headlight bar + 2 expressive glowing cyan micro-LED "eyes" flanking the lens!
   addPart('drone-eye-L', 'sphere', [-0.026, 0.006, -0.056], [0.012, 0.012, 0.010], matEye);
   addPart('drone-eye-R', 'sphere', [0.026, 0.006, -0.056], [0.012, 0.012, 0.010], matEye);
   addPart('drone-hl', 'box', [0, -0.012, -0.055], [0.044, 0.007, 0.006], matHeadlight);
-  // Rear crimson tail status LED
   addPart('drone-tail', 'box', [0, 0.004, 0.056], [0.036, 0.008, 0.006], matTail);
 
-  // 4 ducted cinewhoop prop guards + 4 spinning rotor blades!
   const rotors = [];
   const corners = [
     [-0.068, 0.008, -0.064],
@@ -593,10 +1301,8 @@ function buildCinewhoopDroneEntity(app, droneLayerId) {
     [0.068, 0.008, 0.064],
   ];
   corners.forEach(([cx, cy, cz], idx) => {
-    // Arm strut from fuselage to duct
     const arm = addPart(`drone-arm-${idx}`, 'box', [cx * 0.52, -0.004, cz * 0.52], [0.016, 0.008, 0.085], matCarbon);
     arm.setLocalEulerAngles(0, idx === 0 || idx === 3 ? -45 : 45, 0);
-    // Ducted guard ring (torus-like hollow ring using 8 slim curved segments)
     const duct = new pc.Entity(`drone-duct-${idx}`);
     duct.setLocalPosition(cx, cy, cz);
     bodyRoot.addChild(duct);
@@ -606,7 +1312,6 @@ function buildCinewhoopDroneEntity(app, droneLayerId) {
       const seg = addPart(`dseg-${idx}-${k}`, 'box', [Math.cos(a) * rDuct, 0, Math.sin(a) * rDuct], [0.007, 0.022, 0.030], matDuct, duct);
       seg.setLocalEulerAngles(0, (-a * 180) / Math.PI, 0);
     }
-    // Motor hub + spinning cross-blade rotor
     addPart(`drone-hub-${idx}`, 'cylinder', [cx, cy - 0.002, cz], [0.016, 0.016, 0.016], matCarbon);
     const rotor = new pc.Entity(`drone-rotor-${idx}`);
     rotor.setLocalPosition(cx, cy + 0.004, cz);
@@ -621,15 +1326,13 @@ function buildCinewhoopDroneEntity(app, droneLayerId) {
 }
 
 // =============================================================================
-// 3. REAL PLANAR MIRRORS (Off-Axis Exact Frustum Reflection + Drone Self)
+// 6. REAL PLANAR MIRRORS (Off-Axis Exact Frustum Reflection + Drone Self)
 // =============================================================================
 function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirrorsLayerId) {
   if (!collisionGrid || !collisionGrid.R_l2w) return null;
   const R = collisionGrid.R_l2w;
   const device = app.graphicsDevice;
 
-  // Locate the 4 dedicated mirror materials AND move their render components onto the dedicated `Mirrors` layer
-  // so mirror cameras (rendering [World, DroneSelf]) NEVER sample their own active WebGPU RenderTarget!
   const matByName = new Map();
   const miByName = new Map();
   for (const rc of rootEntity.findComponents('render')) {
@@ -647,7 +1350,6 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
   }
   if (matByName.size === 0) return null;
 
-  // Exact local-space mirror definitions matching build_semantic_apartment.py
   const kYaw = (30.0 * Math.PI) / 180.0;
   const kLean = (-4.8 * Math.PI) / 180.0;
   const kNx = -Math.sin(kYaw) * Math.cos(kLean);
@@ -657,50 +1359,10 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
   const kRz = Math.sin(kYaw);
 
   const specs = [
-    {
-      name: 'mat_mirror_hall',
-      center: [0.690, 1.110, 0.340],
-      normal: [0, 0, 1],
-      right: [1, 0, 0],
-      up: [0, 1, 0],
-      w: 0.990,
-      h: 1.990,
-      flipU: true,
-      res: 512,
-    },
-    {
-      name: 'mat_mirror_bath',
-      center: [0.270, 1.600, -1.132],
-      normal: [0, 0, 1],
-      right: [1, 0, 0],
-      up: [0, 1, 0],
-      w: 0.656,
-      h: 0.736,
-      flipU: true,
-      res: 512,
-    },
-    {
-      name: 'mat_mirror_bed',
-      center: [4.674, 1.025, -0.370],
-      normal: [1, 0, 0],
-      right: [0, 0, -1],
-      up: [0, 1, 0],
-      w: 0.820,
-      h: 2.010,
-      flipU: true,
-      res: 512,
-    },
-    {
-      name: 'mat_mirror_knife',
-      center: [-1.840, 0.720, 1.240],
-      normal: [kNx, kNy, kNz],
-      right: [kRx, 0, kRz],
-      up: [0, 1, 0],
-      w: 0.300,
-      h: 1.350,
-      flipU: false,
-      res: 384,
-    },
+    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, res: 512 },
+    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, res: 512 },
+    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, res: 512 },
+    { name: 'mat_mirror_knife', center: [-1.840, 0.720, 1.240], normal: [kNx, kNy, kNz], right: [kRx, 0, kRz], up: [0, 1, 0], w: 0.300, h: 1.350, flipU: false, res: 384 },
   ];
 
   const worldLayer = app.scene.layers.getLayerByName('World');
@@ -723,11 +1385,7 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
       addressU: pc.ADDRESS_CLAMP_TO_EDGE,
       addressV: pc.ADDRESS_CLAMP_TO_EDGE,
     });
-    const rt = new pc.RenderTarget({
-      colorBuffer: colorBuf,
-      depth: true,
-      flipY: false,
-    });
+    const rt = new pc.RenderTarget({ colorBuffer: colorBuf, depth: true, flipY: false });
 
     const camEnt = new pc.Entity(`cam-${sp.name}`);
     const frustumState = { l: -0.5, r: 0.5, b: -0.5, t: 0.5, near: 0.1, far: 24.0 };
@@ -743,19 +1401,11 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
       layers: mirrorLayers,
     });
     camEnt.camera.calculateProjection = (projMat) => {
-      projMat.setFrustum(
-        frustumState.l,
-        frustumState.r,
-        frustumState.b,
-        frustumState.t,
-        frustumState.near,
-        frustumState.far
-      );
+      projMat.setFrustum(frustumState.l, frustumState.r, frustumState.b, frustumState.t, frustumState.near, frustumState.far);
     };
     camEnt.enabled = false;
     app.root.addChild(camEnt);
 
-    // Bind live RenderTarget cleanly as reflective mirror glass surface (unlit direct reflection + crisp silver tint!)
     mat.useLighting = false;
     mat.diffuse.set(0.0, 0.0, 0.0);
     mat.diffuseMap = null;
@@ -768,11 +1418,7 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
 
     const centerW = mulMat3(R, sp.center[0], sp.center[1], sp.center[2]);
     const normalW = mulMat3(R, sp.normal[0], sp.normal[1], sp.normal[2]).normalize();
-    const rightW = mulMat3(R, sp.right[0], sp.right[1], sp.right[2]).normalize();
     const upW = mulMat3(R, sp.up[0], sp.up[1], sp.up[2]).normalize();
-
-    // Camera basis looking straight OUT of mirror along +normalW:
-    // PlayCanvas camera looks along -Z, so camZ = -normalW, camY = upW, camX = camY x camZ!
     const camZ = normalW.clone().mulScalar(-1);
     const camY = upW.clone();
     const camX = new pc.Vec3().cross(camY, camZ).normalize();
@@ -785,39 +1431,20 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
     const camQuat = new pc.Quat().setFromMat4(rotMat);
 
     mirrors.push({
-      name: sp.name,
-      mat,
-      mi: miByName.get(sp.name),
-      rt,
-      camEnt,
-      frustumState,
-      centerW,
-      normalW,
-      camX,
-      camY,
-      camQuat,
-      w: sp.w,
-      h: sp.h,
-      initialized: false,
-      lastRenderMs: 0,
+      name: sp.name, mat, mi: miByName.get(sp.name), rt, camEnt, frustumState,
+      centerW, normalW, camX, camY, camQuat, w: sp.w, h: sp.h, initialized: false, lastRenderMs: 0,
     });
   }
 
-  return {
-    mirrors,
-    enabled: true,
-    activeMirrorName: null,
-  };
+  return { mirrors, enabled: true, activeMirrorName: null };
 }
 
 // =============================================================================
-// 4. MAIN LIVE WORLD CONTROLLER (Site + Mirrors + Drone + Sun Clock + Plants)
+// 7. MAIN LIVE WORLD CONTROLLER
 // =============================================================================
-export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, practicalLightsRoot) {
+export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, practicalLightsRoot, callbacks = {}) {
   const device = app.graphicsDevice;
 
-  // Add dedicated `Mirrors` layer (main camera ONLY -> prevents WebGPU read-write RT hazard!)
-  // and `DroneSelf` layer (mirror cameras ONLY -> hidden from first-person view, visible in reflections!)
   let mirrorsLayer = app.scene.layers.getLayerByName('Mirrors');
   if (!mirrorsLayer) {
     mirrorsLayer = new pc.Layer({ name: 'Mirrors' });
@@ -828,61 +1455,248 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     droneLayer = new pc.Layer({ name: 'DroneSelf' });
     app.scene.layers.push(droneLayer);
   }
-  // Main camera renders Mirrors (NOT DroneSelf!)
   if (cameraEntity && cameraEntity.camera) {
     const mainLayers = cameraEntity.camera.layers.filter((id) => id !== droneLayer.id && id !== mirrorsLayer.id);
     mainLayers.push(mirrorsLayer.id);
     cameraEntity.camera.layers = mainLayers;
   }
-  // Ensure scene lights also illuminate DroneSelf layer so the drone looks crisp in reflections
   for (const lc of app.root.findComponents('light')) {
     if (lc && Array.isArray(lc.layers) && !lc.layers.includes(droneLayer.id)) {
       lc.layers = [...lc.layers, droneLayer.id];
     }
   }
 
-  // 1) Build cute hovering mini cinewhoop FPV drone self
   const drone = buildCinewhoopDroneEntity(app, droneLayer.id);
-
-  // 2) Build live animated bensonperry.com on left 34" curved ultrawide (`ultrawide_monitor`)
   const bensonSite = createBensonSiteRenderer();
-  let siteState = null;
-  let echoRingMat = null;
+  const sound = createSpatialSoundscape(collisionGrid);
+
+  // Gather named materials for live wiring & interactive toggles
+  const mats = new Map();
+  const winMats = [];
   for (const rc of rootEntity.findComponents('render')) {
     for (const mi of rc.meshInstances || []) {
       const m = mi.material;
       if (!m || !m.name) continue;
-      if (m.name === 'ultrawide_monitor' && !siteState) {
-        bensonSite.drawFullMonitor();
-        const origMap = m.emissiveMap || m.diffuseMap;
-        const tex = new pc.Texture(device, {
-          name: 'live-bensonperry-site',
-          width: bensonSite.canvas.width,
-          height: bensonSite.canvas.height,
-          format: origMap ? origMap.format : (pc.PIXELFORMAT_SRGBA8 ?? pc.PIXELFORMAT_RGBA8),
-          magFilter: pc.FILTER_LINEAR,
-          minFilter: pc.FILTER_LINEAR,
-          addressU: pc.ADDRESS_CLAMP_TO_EDGE,
-          addressV: pc.ADDRESS_CLAMP_TO_EDGE,
-          mipmaps: false,
-          flipY: false,
-        });
-        tex.setSource(bensonSite.canvas);
-        m.diffuseMap = tex;
-        m.emissiveMap = tex;
-        m.emissive.set(1.0, 1.0, 1.0);
-        m.update();
-        siteState = { mat: m, tex, lastDrawMs: 0, frames: 1 };
-      } else if (m.name === 'mat_echo_ring') {
-        echoRingMat = m;
-      }
+      if (!mats.has(m.name)) mats.set(m.name, m);
+      if (m.name.startsWith('win_daylight_') && !winMats.includes(m)) winMats.push(m);
     }
   }
 
-  // 3) Build real planar mirrors (`mat_mirror_hall`, `mat_mirror_bath`, `mat_mirror_bed`, `mat_mirror_knife`)
+  // Ultrawide live bensonperry.com
+  let siteState = null;
+  const uwMat = mats.get('ultrawide_monitor');
+  if (uwMat) {
+    bensonSite.drawFullMonitor();
+    const origMap = uwMat.emissiveMap || uwMat.diffuseMap;
+    const tex = new pc.Texture(device, {
+      name: 'live-bensonperry-site',
+      width: bensonSite.canvas.width,
+      height: bensonSite.canvas.height,
+      format: origMap ? origMap.format : (pc.PIXELFORMAT_SRGBA8 ?? pc.PIXELFORMAT_RGBA8),
+      magFilter: pc.FILTER_LINEAR,
+      minFilter: pc.FILTER_LINEAR,
+      addressU: pc.ADDRESS_CLAMP_TO_EDGE,
+      addressV: pc.ADDRESS_CLAMP_TO_EDGE,
+      mipmaps: false,
+      flipY: false,
+    });
+    tex.setSource(bensonSite.canvas);
+    uwMat.diffuseMap = tex;
+    uwMat.emissiveMap = tex;
+    uwMat.emissive.set(1.0, 1.0, 1.0);
+    uwMat.update();
+    siteState = { mat: uwMat, tex, lastDrawMs: 0, frames: 1 };
+  }
+
+  const winWeather = createBrooklynWindowRenderer(device, winMats);
+  const liveTv = createLiveTvController(device, mats.get('mat_tv_live'));
   const mirrorSys = buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayer.id, mirrorsLayer.id);
 
-  // 4) Find pivoted animated nodes: 3D Bedroom Sun Clock hands, 14 Plant nodes, Ceiling Fan!
+  const echoRingMat = mats.get('mat_echo_ring');
+  const pcLedMat = mats.get('mat_pc_pwr_led');
+  const vinylMat = mats.get('mat_at_the_gates');
+  const origVinylTex = vinylMat ? vinylMat.diffuseMap : null;
+  let vinylIdx = -1; // -1 = original At the Gates!
+  let vinylTex = null;
+
+  // Interactive lamps & Echo Dot state
+  const lampState = { living: true, office: true, bedroom: true, happylight: true };
+  let echoSwirlUntil = 0;
+  let presence = null;
+
+  function setLightEnabled(name, on, origIntensity) {
+    if (!practicalLightsRoot) return;
+    const ent = practicalLightsRoot.findByName(name);
+    if (ent && ent.light) ent.light.intensity = on ? origIntensity : 0.0;
+  }
+
+  function toggleLamp(which) {
+    lampState[which] = !lampState[which];
+    const on = lampState[which];
+    sound.playFoley('switch');
+    if (which === 'living') {
+      setLightEnabled('lamp-living-west', on, 0.48);
+      const sm = mats.get('mta_drum_shade');
+      if (sm) { sm.emissive.set(on ? 0.84 : 0.0, on ? 0.68 : 0.0, on ? 0.36 : 0.0); sm.update(); }
+      return `living floor lamp · ${on ? 'on' : 'off'}`;
+    }
+    if (which === 'office') {
+      setLightEnabled('lamp-office-flr', on, 0.38);
+      const om = mats.get('hero_brightech_floor_lamp');
+      if (om) { om.emissive.set(on ? 0.14 : 0.0, on ? 0.10 : 0.0, on ? 0.05 : 0.0); om.update(); }
+      return `office floor lamp · ${on ? 'on' : 'off'}`;
+    }
+    if (which === 'bedroom') {
+      setLightEnabled('lamp-bedroom-se', on, 0.40);
+      const bm = mats.get('bed_lamp_shade');
+      if (bm) { bm.emissive.set(on ? 0.56 : 0.0, on ? 0.42 : 0.0, on ? 0.18 : 0.0); bm.update(); }
+      const bl = mats.get('hero_bed_se_table_lamp');
+      if (bl) { bl.emissive.set(on ? 0.86 : 0.0, on ? 0.66 : 0.0, on ? 0.30 : 0.0); bl.update(); }
+      return `bedroom lamp · ${on ? 'on' : 'off'}`;
+    }
+    if (which === 'happylight') {
+      const hm = mats.get('hero_verilux_happylight');
+      if (hm) { hm.emissive.set(on ? 0.72 : 0.0, on ? 0.68 : 0.0, on ? 0.56 : 0.0); hm.update(); }
+      return `verilux happylight · ${on ? 'on' : 'off'}`;
+    }
+    return '';
+  }
+
+  function cycleVinylCover() {
+    if (!vinylMat || !liveTv) return 'vinyl · at the gates';
+    const tracks = liveTv.getSpotifyTracks();
+    vinylIdx++;
+    if (vinylIdx >= tracks.length) {
+      vinylIdx = -1;
+      vinylMat.diffuseMap = origVinylTex;
+      vinylMat.update();
+      return 'vinyl · at the gates — slaughter of the soul';
+    }
+    const tr = tracks[vinylIdx];
+    const im = liveTv.getArtImage(tr.art);
+    const cv = document.createElement('canvas');
+    cv.width = 256;
+    cv.height = 256;
+    const c = cv.getContext('2d', { alpha: false });
+    if (im) {
+      c.drawImage(im, 0, 0, 256, 256);
+    } else {
+      c.fillStyle = '#1f2937';
+      c.fillRect(0, 0, 256, 256);
+      c.fillStyle = '#f8fafc';
+      c.font = '600 18px Georgia, serif';
+      c.fillText(String(tr.album || tr.name).slice(0, 20), 18, 120);
+      c.fillStyle = '#94a3b8';
+      c.font = '14px system-ui, sans-serif';
+      c.fillText(String(tr.artist || '').slice(0, 24), 18, 148);
+    }
+    if (!vinylTex) {
+      vinylTex = new pc.Texture(device, {
+        name: 'live-vinyl-cover',
+        width: 256,
+        height: 256,
+        format: pc.PIXELFORMAT_SRGBA8 ?? pc.PIXELFORMAT_RGBA8,
+        magFilter: pc.FILTER_LINEAR,
+        minFilter: pc.FILTER_LINEAR,
+        mipmaps: false,
+        flipY: false,
+      });
+    }
+    vinylTex.setSource(cv);
+    vinylTex.upload();
+    vinylMat.diffuseMap = vinylTex;
+    vinylMat.update();
+    return `vinyl · ${tr.album || tr.name} — ${tr.artist}`;
+  }
+
+  // Interactive clickable hotspot definitions in local apartment coordinates
+  const Rl2w = collisionGrid && collisionGrid.R_l2w;
+  const toW = (u, y, w) => (Rl2w ? mulMat3(Rl2w, u, y, w) : new pc.Vec3(u, y, w));
+  const tvYawRad = (20.0 * Math.PI) / 180.0;
+  const tvU = -5.34 - 0.04 * Math.cos(tvYawRad);
+  const tvW = -0.74 + 0.04 * Math.sin(tvYawRad);
+
+  const interactables = [
+    { id: 'tv', label: 'click · switch tv (spotify / league / fire / off)', posW: toW(tvU, 0.99, tvW), radius: 0.62, maxDist: 5.5 },
+    { id: 'living_lamp', label: 'click · toggle living floor lamp', posW: toW(-5.80, 1.36, 1.44), radius: 0.25, maxDist: 4.5 },
+    { id: 'office_lamp', label: 'click · toggle office floor lamp', posW: toW(1.75, 1.44, -1.11), radius: 0.24, maxDist: 4.5 },
+    { id: 'bedroom_lamp', label: 'click · toggle bedroom corner lamp', posW: toW(7.66, 0.92, 1.50), radius: 0.22, maxDist: 4.5 },
+    { id: 'happylight', label: 'click · toggle verilux happylight', posW: toW(3.70, 0.89, -0.80), radius: 0.20, maxDist: 4.0 },
+    { id: 'echo_dot', label: 'click · ping amazon echo dot', posW: toW(7.575, 0.81, 1.385), radius: 0.16, maxDist: 3.8 },
+    { id: 'tidbyt', label: 'click · tap tidbyt background', posW: toW(-3.83, 1.60, -0.78), radius: 0.17, maxDist: 3.8 },
+    { id: 'vinyl', label: 'click · swap vinyl cover (spotify)', posW: toW(-4.18, 1.22, -0.88), radius: 0.20, maxDist: 3.8 },
+    { id: 'fan', label: 'click · cycle ceiling fan speed', posW: toW(-4.75, 2.52, 0.20), radius: 0.45, maxDist: 5.0 },
+  ];
+
+  const rayOrigin = new pc.Vec3();
+  const rayTarget = new pc.Vec3();
+  const rayDir = new pc.Vec3();
+  const toObj = new pc.Vec3();
+
+  function pickInteractableByRay(origin, dir) {
+    let best = null;
+    let bestT = Infinity;
+    for (const item of interactables) {
+      toObj.sub2(item.posW, origin);
+      const t = toObj.dot(dir);
+      if (t < 0.12 || t > item.maxDist) continue;
+      const d2 = toObj.lengthSq() - t * t;
+      if (d2 <= item.radius * item.radius && t < bestT) {
+        bestT = t;
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  function pickScreen(clientX, clientY) {
+    if (!cameraEntity || !cameraEntity.camera) return null;
+    const rect = app.graphicsDevice.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    cameraEntity.camera.screenToWorld(sx, sy, cameraEntity.camera.nearClip, rayOrigin);
+    cameraEntity.camera.screenToWorld(sx, sy, cameraEntity.camera.nearClip + 2.0, rayTarget);
+    rayDir.sub2(rayTarget, rayOrigin).normalize();
+    return pickInteractableByRay(cameraEntity.getPosition(), rayDir);
+  }
+
+  function pickCenter() {
+    if (!cameraEntity) return null;
+    return pickInteractableByRay(cameraEntity.getPosition(), cameraEntity.forward);
+  }
+
+  function activateItem(item) {
+    if (!item) return null;
+    if (item.id === 'tv' && liveTv) {
+      sound.playFoley('tap');
+      const m = liveTv.cycleMode();
+      return `lg oled tv · ${m}`;
+    }
+    if (item.id === 'living_lamp') return toggleLamp('living');
+    if (item.id === 'office_lamp') return toggleLamp('office');
+    if (item.id === 'bedroom_lamp') return toggleLamp('bedroom');
+    if (item.id === 'happylight') return toggleLamp('happylight');
+    if (item.id === 'echo_dot') {
+      echoSwirlUntil = totalTime + 3.6;
+      sound.playFoley('alexa');
+      return 'echo dot · listening…';
+    }
+    if (item.id === 'tidbyt' && callbacks.onTapTidbyt) {
+      sound.playFoley('tap');
+      return callbacks.onTapTidbyt();
+    }
+    if (item.id === 'vinyl') {
+      sound.playFoley('tap');
+      return cycleVinylCover();
+    }
+    if (item.id === 'fan') {
+      sound.playFoley('switch');
+      return `ceiling fan · ${cycleFan()}`;
+    }
+    return null;
+  }
+
+  // Animated pivoted nodes: 3D Sun Clock hands, 14 Plants, Ceiling Fan
   const sunHands = {
     h: rootEntity.findByName('anim_sun_hand_h'),
     m: rootEntity.findByName('anim_sun_hand_m'),
@@ -917,7 +1731,6 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   };
   walk(rootEntity);
 
-  // Cache base rotations of clock hands & fan blades (their nodes carry R_l2w orientation!)
   const sunBase = {
     h: sunHands.h ? captureBase(sunHands.h) : null,
     m: sunHands.m ? captureBase(sunHands.m) : null,
@@ -925,13 +1738,41 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   };
   const fanBases = fanNodes.map(captureBase);
   let fanAngle = 0;
-  let fanSpeedMode = 1; // 0=off, 1=lazy, 2=breezy
+  let fanSpeedMode = 1;
+  function cycleFan() {
+    fanSpeedMode = (fanSpeedMode + 1) % 3;
+    return ['off', 'lazy', 'breezy'][fanSpeedMode];
+  }
 
   let totalTime = 0;
   let rotorSpin = 0;
   const tmpDiff = new pc.Vec3();
   const tmpRef = new pc.Vec3();
   const tmpToM = new pc.Vec3();
+
+  function positionMirrorCamera(m, eyeW) {
+    tmpDiff.sub2(eyeW, m.centerW);
+    const dPlane = Math.max(0.08, tmpDiff.dot(m.normalW));
+    tmpRef.set(
+      eyeW.x - 2.0 * dPlane * m.normalW.x,
+      eyeW.y - 2.0 * dPlane * m.normalW.y,
+      eyeW.z - 2.0 * dPlane * m.normalW.z
+    );
+    m.camEnt.setPosition(tmpRef);
+    m.camEnt.setRotation(m.camQuat);
+
+    tmpToM.sub2(m.centerW, tmpRef);
+    const cx = tmpToM.dot(m.camX);
+    const cy = tmpToM.dot(m.camY);
+    const near = Math.max(0.05, dPlane + 0.015);
+    const scale = near / dPlane;
+    m.frustumState.l = (cx - m.w * 0.5) * scale;
+    m.frustumState.r = (cx + m.w * 0.5) * scale;
+    m.frustumState.b = (cy - m.h * 0.5) * scale;
+    m.frustumState.t = (cy + m.h * 0.5) * scale;
+    m.frustumState.near = near;
+    m.frustumState.far = 22.0;
+  }
 
   function update(dt, state, simEnabled) {
     if (!simEnabled) {
@@ -945,8 +1786,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     const safeDt = Math.min(dt, 0.05);
     totalTime += safeDt;
     const perfNow = performance.now();
+    const wx = bensonSite.getWeather();
 
-    // A) Update live animated bensonperry.com on curved left 34" ultrawide (~10 fps)
+    // A) Live animated bensonperry.com on left curved 34" ultrawide
     if (siteState && perfNow - siteState.lastDrawMs >= 100) {
       siteState.lastDrawMs = perfNow;
       bensonSite.drawFullMonitor();
@@ -954,15 +1796,22 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       siteState.frames++;
     }
 
-    // B) Live 3D Bedroom Sun Clock Hands (exact NYC time!)
+    // B) Live Brooklyn weather windows (sky, clouds, brownstones, rain/snow!)
+    if (winWeather) {
+      winWeather.update(wx, totalTime, perfNow);
+    }
+
+    // C) Live interactive LG OLED TV (Spotify / League / Fireplace / Off)
+    if (liveTv) {
+      liveTv.update(totalTime, perfNow, presence);
+    }
+
+    // D) Live 3D Bedroom Sun Clock hands
     if (sunBase.h || sunBase.m || sunBase.s) {
       const t = getNycTimeDetailed();
       const secExact = t.s + t.ms / 1000.0;
       const minExact = t.m + secExact / 60.0;
       const hrExact = (t.h % 12) + minExact / 60.0;
-      // Clock face points along local +U (+X); clockwise when facing +U from +U side = +X right-hand rotation!
-      // Verify: hand rests along +Y; 3 o'clock is toward -W (-Z) when looking at +U face from bedroom (+U):
-      // R_x(+90°) maps (0, 1, 0) -> (0, 0, +1) = +W (left/9 o'clock), so clockwise (toward -W) is -angle around +X!
       const applyHand = (hb, deg) => {
         if (!hb) return;
         hb.tmpQ.setFromEulerAngles(-deg, 0, 0);
@@ -974,8 +1823,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       applyHand(sunBase.s, secExact * 6.0);
     }
 
-    // C) Gently swaying indoor plants (subtle organic multi-sine airflow, gently scaled by live Brooklyn wind!)
-    const wx = bensonSite.getWeather();
+    // E) Gently swaying indoor plants
     const windBoost = 1.0 + Math.min(0.65, (wx.wind || 6) / 28.0);
     for (const pl of plants) {
       const a1 = Math.sin(totalTime * pl.freq + pl.phase);
@@ -987,7 +1835,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       pl.ent.setLocalRotation(pl.outQ);
     }
 
-    // D) Lazy living room ceiling fan rotation (`F` cycles off / lazy / breezy)
+    // F) Ceiling fan rotation
     if (fanBases.length > 0 && fanSpeedMode > 0) {
       const degPerSec = fanSpeedMode === 1 ? 38.0 : 125.0;
       fanAngle = (fanAngle + degPerSec * safeDt) % 360.0;
@@ -998,19 +1846,44 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       }
     }
 
-    // E) Gentle breathing glow on bedroom Amazon Echo Dot Alexa cyan LED ring
+    // G) Amazon Echo Dot Alexa ring (gentle idle breath OR vivid cyan-blue listening swirl on click!)
     if (echoRingMat) {
-      const pulse = 0.72 + 0.28 * Math.sin(totalTime * 2.1);
-      echoRingMat.emissive.set(0.14 * pulse, 0.80 * pulse, 1.0 * pulse);
+      if (totalTime < echoSwirlUntil) {
+        const sw = 0.5 + 0.5 * Math.sin(totalTime * 11.0);
+        echoRingMat.emissive.set(0.08 + 0.25 * sw, 0.72 + 0.28 * sw, 1.0);
+      } else {
+        const pulse = 0.68 + 0.32 * Math.sin(totalTime * 2.1);
+        echoRingMat.emissive.set(0.14 * pulse, 0.80 * pulse, 1.0 * pulse);
+      }
       echoRingMat.update();
     }
 
-    // F) Subtle live Brooklyn sky/time-of-day warmth sync on living & bedroom window daylight lamps
+    // H) Live PC presence indicator on Fractal North power LED
+    if (pcLedMat) {
+      const active = presence ? Boolean(presence.active) : true;
+      const appName = presence ? presence.app : 'desk';
+      if (!active) {
+        const dim = 0.22 + 0.14 * Math.sin(totalTime * 1.1);
+        pcLedMat.emissive.set(0.95 * dim, 0.58 * dim, 0.16 * dim);
+      } else if (appName === 'league') {
+        const p = 0.72 + 0.28 * Math.sin(totalTime * 4.5);
+        pcLedMat.emissive.set(0.22 * p, 0.78 * p, 1.0 * p);
+      } else if (appName === 'spotify') {
+        const p = 0.72 + 0.28 * Math.sin(totalTime * 3.4);
+        pcLedMat.emissive.set(0.18 * p, 0.96 * p, 0.48 * p);
+      } else {
+        const p = 0.76 + 0.24 * Math.sin(totalTime * 2.4);
+        pcLedMat.emissive.set(0.75 * p, 0.92 * p, 1.0 * p);
+      }
+      pcLedMat.update();
+    }
+
+    // I) Window daylight warmth sync
     if (practicalLightsRoot && wx.ready) {
       const dayIntensity = 0.28 * (1.0 - 0.55 * wx.night);
       const winR = 0.96 + 0.04 * wx.dusk - 0.14 * wx.night;
       const winG = 0.98 - 0.14 * wx.dusk - 0.12 * wx.night;
-      const winB = 1.00 - 0.28 * wx.dusk + 0.00 * wx.night;
+      const winB = 1.00 - 0.28 * wx.dusk;
       for (const nm of ['day-living-win', 'day-bedroom-win']) {
         const le = practicalLightsRoot.findByName(nm);
         if (le && le.light) {
@@ -1020,12 +1893,14 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       }
     }
 
-    // G) Cute Hovering Mini Cinewhoop FPV Drone pose (follows player camera, banks with velocity!)
-    drone.root.enabled = true;
+    // J) Spatial ambient audio update
     const camPos = cameraEntity.getPosition();
+    sound.update(camPos, wx, fanSpeedMode);
+
+    // K) Hovering mini cinewhoop FPV drone pose
+    drone.root.enabled = true;
     const bobY = Math.sin(totalTime * 3.4) * 0.0065;
     drone.root.setPosition(camPos.x, camPos.y + bobY, camPos.z);
-    // Align drone yaw to player yaw so it faces the mirror right back at you, plus live velocity pitch/roll!
     const forward = cameraEntity.forward;
     const right = cameraEntity.right;
     const fwdSpeed = state.vel.dot(forward);
@@ -1039,7 +1914,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       drone.rotors[i].setLocalEulerAngles(0, i % 2 === 0 ? rotorSpin : -rotorSpin, 0);
     }
 
-    // H) Real Planar Mirrors: render uninitialized mirrors once, then update closest front-facing mirror at ~30 fps!
+    // L) Real planar mirrors
     if (mirrorSys) {
       if (!mirrorSys.enabled) {
         for (const m of mirrorSys.mirrors) m.camEnt.enabled = false;
@@ -1053,23 +1928,17 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         m.camEnt.enabled = false;
         tmpDiff.sub2(camPos, m.centerW);
         const dPlane = tmpDiff.dot(m.normalW);
-        if (dPlane <= 0.06) continue; // player behind mirror plane
+        if (dPlane <= 0.06) continue;
         const dist = tmpDiff.length();
-        // Check if player is roughly within 6.5m and at least vaguely looking toward mirror (or uninitialized)
         const dirToM = tmpToM.sub2(m.centerW, camPos).normalize();
         const lookDot = forward.dot(dirToM);
-        if (!m.initialized) {
-          bestMirror = m;
-          bestDist = 0;
-          break;
-        }
+        if (!m.initialized) { bestMirror = m; bestDist = 0; break; }
         if (dist < 6.5 && lookDot > -0.15 && dist < bestDist) {
           bestDist = dist;
           bestMirror = m;
         }
       }
 
-      // First-time warm-up fallback for mirrors player isn't standing in front of yet: use a clean front vantage point
       if (!bestMirror) {
         const uninit = mirrorSys.mirrors.find((m) => !m.initialized);
         if (uninit) {
@@ -1085,7 +1954,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         return;
       }
 
-      const minInterval = bestDist < 2.6 ? 28 : 55; // ~35 fps up close, ~18 fps across room
+      const minInterval = bestDist < 2.6 ? 28 : 55;
       if (!bestMirror.initialized || perfNow - bestMirror.lastRenderMs >= minInterval) {
         positionMirrorCamera(bestMirror, camPos);
         bestMirror.camEnt.enabled = true;
@@ -1096,51 +1965,36 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     }
   }
 
-  function positionMirrorCamera(m, eyeW) {
-    tmpDiff.sub2(eyeW, m.centerW);
-    const dPlane = Math.max(0.08, tmpDiff.dot(m.normalW));
-    // Virtual reflected eye behind mirror plane
-    tmpRef.set(
-      eyeW.x - 2.0 * dPlane * m.normalW.x,
-      eyeW.y - 2.0 * dPlane * m.normalW.y,
-      eyeW.z - 2.0 * dPlane * m.normalW.z
-    );
-    m.camEnt.setPosition(tmpRef);
-    m.camEnt.setRotation(m.camQuat);
-
-    // Exact off-axis frustum matching mirror quad bounds at distance dPlane (near plane = mirror plane clips behind-wall!)
-    tmpToM.sub2(m.centerW, tmpRef);
-    const cx = tmpToM.dot(m.camX);
-    const cy = tmpToM.dot(m.camY);
-    const near = Math.max(0.05, dPlane + 0.015);
-    const scale = near / dPlane;
-    m.frustumState.l = (cx - m.w * 0.5) * scale;
-    m.frustumState.r = (cx + m.w * 0.5) * scale;
-    m.frustumState.b = (cy - m.h * 0.5) * scale;
-    m.frustumState.t = (cy + m.h * 0.5) * scale;
-    m.frustumState.near = near;
-    m.frustumState.far = 22.0;
-  }
-
   return {
     update,
-    cycleFan: () => {
-      fanSpeedMode = (fanSpeedMode + 1) % 3;
-      return ['off', 'lazy', 'breezy'][fanSpeedMode];
-    },
+    cycleFan,
     toggleMirrors: () => {
       if (!mirrorSys) return false;
       mirrorSys.enabled = !mirrorSys.enabled;
       return mirrorSys.enabled;
     },
+    toggleSound: () => sound.toggle(),
+    isSoundEnabled: () => sound.isEnabled(),
+    setPresence: (p) => {
+      presence = p || null;
+      bensonSite.setPresence(presence);
+    },
+    hoverScreen: (x, y) => pickScreen(x, y),
+    hoverCenter: () => pickCenter(),
+    interactScreen: (x, y) => activateItem(pickScreen(x, y)),
+    interactCenter: () => activateItem(pickCenter()),
     getDebugState: () => ({
       bensonSiteFrames: siteState ? siteState.frames : 0,
+      tvMode: liveTv ? liveTv.getMode() : null,
       weather: bensonSite.getWeather(),
+      presence,
+      soundEnabled: sound.isEnabled(),
       mirrors: mirrorSys ? mirrorSys.mirrors.map((m) => ({ name: m.name, initialized: m.initialized })) : [],
       activeMirror: mirrorSys ? mirrorSys.activeMirrorName : null,
       plantsCount: plants.length,
       sunClockHands: Boolean(sunBase.h && sunBase.m && sunBase.s),
       fanSpeed: ['off', 'lazy', 'breezy'][fanSpeedMode],
+      lamps: { ...lampState },
     }),
   };
 }

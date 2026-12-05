@@ -1,35 +1,20 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live4';
-
-const PRESETS = {
-  low: { dpr: 0.65, lod: 0.45, budget: 350_000 },
-  medium: { dpr: 1.0, lod: 1.0, budget: 900_000 },
-  high: { dpr: 1.35, lod: 1.8, budget: 2_000_000 },
-  ultra: { dpr: Math.max(1.75, Math.min(window.devicePixelRatio || 1.75, 2.0)), lod: 3.5, budget: 0 },
-};
+import { createLiveWorld } from './live_world.js?v=live5';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
   loadingOverlay: document.getElementById('loading-overlay'),
   loadingBar: document.getElementById('loading-bar'),
   loadingStatus: document.getElementById('loading-status'),
-  dropOverlay: document.getElementById('drop-overlay'),
+  soundToggle: document.getElementById('sound-toggle'),
   fidelityToggle: document.getElementById('fidelity-toggle'),
   fidelityPanel: document.getElementById('fidelity-panel'),
   themeToggle: document.getElementById('theme-toggle'),
-  sliderDpr: document.getElementById('slider-dpr'),
-  sliderLod: document.getElementById('slider-lod'),
-  sliderFov: document.getElementById('slider-fov'),
-  sliderSpeed: document.getElementById('slider-speed'),
-  valDpr: document.getElementById('val-dpr'),
-  valLod: document.getElementById('val-lod'),
-  valFov: document.getElementById('val-fov'),
-  valSpeed: document.getElementById('val-speed'),
+  presencePill: document.getElementById('presence-pill'),
+  reticle: document.getElementById('reticle'),
+  interactPrompt: document.getElementById('interact-prompt'),
   statsLine: document.getElementById('stats-line'),
   bookmarksBar: document.getElementById('bookmarks-bar'),
-  btnCopyCam: document.getElementById('btn-copy-cam'),
-  btnResetCam: document.getElementById('btn-reset-cam'),
-  fileInput: document.getElementById('file-input'),
   toast: document.getElementById('toast'),
   hintLine: document.getElementById('hint-line'),
 };
@@ -45,18 +30,19 @@ let studioEnvAtlas = null;
 let practicalLightsRoot = null;
 let liveClocks = null;
 let liveWorld = null;
+let lastPresence = null;
 let currentAsset = null;
 let sceneConfig = null;
 let rendererLabel = 'webgl2';
 let collisionGrid = null;
 
 const state = {
-  viewMode: 'splat', // 'splat' | 'mesh' | 'sim'
+  viewMode: 'sim', // 'sim' | 'splat' | 'mesh'
   wallCollision: true,
   navMode: 'drone', // 'drone' | 'orbit'
   moveSpeed: 1.0,
-  dpr: 1.25,
-  lodScale: 1.5,
+  dpr: 1.35,
+  lodScale: 1.8,
   fov: 65,
   budget: 2_000_000,
   // Camera pose & smooth drone gimbal targets
@@ -193,40 +179,48 @@ function applyFidelity() {
     if ('lodBaseDistance' in g) g.lodBaseDistance = 2.5 * state.lodScale;
     if ('lodMultiplier' in g) g.lodMultiplier = 2.2 + 0.4 * state.lodScale;
   }
-
-  els.valDpr.textContent = `${state.dpr.toFixed(2)}×`;
-  els.valLod.textContent = `${state.lodScale.toFixed(2)}×`;
-  els.valFov.textContent = `${Math.round(state.fov)}°`;
-  els.valSpeed.textContent = `${state.moveSpeed.toFixed(1)}×`;
-  els.sliderSpeed.value = String(pc.math.clamp(state.moveSpeed, 0.2, 4.0));
 }
 
-function selectPreset(name) {
-  const p = PRESETS[name];
-  if (!p) return;
-  state.dpr = p.dpr;
-  state.lodScale = p.lod;
-  state.budget = p.budget;
-
-  els.sliderDpr.value = String(p.dpr);
-  els.sliderLod.value = String(p.lod);
-  document.querySelectorAll('[data-preset]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.preset === name);
-  });
-  applyFidelity();
+function updatePresencePill(p) {
+  if (!els.presencePill) return;
+  if (!p) {
+    els.presencePill.classList.add('hidden');
+    return;
+  }
+  const active = Boolean(p.active);
+  const appName = p.app || (active ? 'desk' : 'away');
+  let label = 'away';
+  els.presencePill.classList.remove('hidden', 'is-online', 'is-league', 'is-spotify');
+  if (active && appName === 'league') {
+    label = 'playing league';
+    els.presencePill.classList.add('is-league');
+  } else if (active && appName === 'spotify') {
+    label = 'listening';
+    els.presencePill.classList.add('is-spotify');
+  } else if (active) {
+    label = 'at desk';
+    els.presencePill.classList.add('is-online');
+  }
+  els.presencePill.innerHTML = `<span class="presence-dot" aria-hidden="true"></span>${label}`;
 }
 
-function clearPresetHighlight() {
-  document.querySelectorAll('[data-preset]').forEach((btn) => btn.classList.remove('active'));
+function setInteractPrompt(item) {
+  if (!els.interactPrompt) return;
+  if (item && item.label) {
+    els.interactPrompt.textContent = item.label;
+    els.interactPrompt.classList.remove('hidden');
+  } else {
+    els.interactPrompt.classList.add('hidden');
+  }
 }
 
 function updateHintLine() {
   if (state.navMode === 'orbit') {
-    els.hintLine.textContent = 'drag to orbit · right-drag to pan · scroll to zoom';
+    els.hintLine.textContent = 'drag to orbit · right-drag to pan · scroll to zoom · click tv/lamps/echo/vinyl';
   } else if (state.pointerLocked) {
-    els.hintLine.textContent = 'flying drone · mouse to steer · wasd move · space/q up & down · shift boost · esc exit';
+    els.hintLine.textContent = 'flying drone · mouse to steer · wasd move · space/q up & down · click reticle to interact · esc exit';
   } else {
-    els.hintLine.textContent = 'click viewport to fly drone · wasd move · space/q up & down · scroll speed';
+    els.hintLine.textContent = 'click viewport to fly drone · wasd move · space/q up & down · click tv/lamps/echo/vinyl';
   }
 }
 
@@ -247,7 +241,7 @@ function setNavMode(mode) {
 
 async function loadCollisionGrid(url) {
   try {
-    const bust = url.includes('?') ? `${url}&v=pass31` : `${url}?v=pass139`;
+    const bust = url.includes('?') ? `${url}&v=pass141` : `${url}?v=pass141`;
     const res = await fetch(bust, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
@@ -939,6 +933,12 @@ async function fetchTidbytLiveFrame() {
     st.hasFg = true;
     st.lastError = null;
 
+    if (data.presence) {
+      lastPresence = data.presence;
+      updatePresencePill(lastPresence);
+      if (liveWorld) liveWorld.setPresence(lastPresence);
+    }
+
     renderTidbytFrame(Date.now());
   } catch (err) {
     st.lastError = err ? String(err.message || err) : 'fetch error';
@@ -1128,13 +1128,23 @@ async function setViewMode(mode) {
     }
   }
 
-  if (mode === 'mesh' && !meshEntity) {
+  if (mode === 'splat' && !splatEntity) {
+    const primaryOk = sceneConfig && sceneConfig.sceneUrl && (await urlExists(sceneConfig.sceneUrl));
+    if (primaryOk) {
+      loadSplat(sceneConfig.sceneUrl);
+    } else if (sceneConfig && sceneConfig.fallbackSceneUrl && (await urlExists(sceneConfig.fallbackSceneUrl))) {
+      loadSplat(sceneConfig.fallbackSceneUrl);
+    } else {
+      showToast('splat data unavailable');
+    }
+  } else if (mode === 'mesh' && !meshEntity) {
     const rawMeshUrl = (sceneConfig && sceneConfig.meshUrl) || './assets/apartment_mesh.glb';
-    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass140` : `${rawMeshUrl}?v=pass140`;
+    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass141` : `${rawMeshUrl}?v=pass141`;
     if (await urlExists(rawMeshUrl)) {
       setLoading(true, 'loading solid 3d mesh…', 45);
       try {
         meshEntity = await loadGlbIntoEntity(meshUrl, 'apartment-solid-mesh', app.root);
+        meshEntity.enabled = state.viewMode === 'mesh';
         setLoading(false, 'ready', 100);
         showToast('solid mesh mode');
       } catch (e) {
@@ -1149,15 +1159,23 @@ async function setViewMode(mode) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
     const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass140` : `${rawHybridUrl}?v=pass140`;
-    setLoading(true, 'loading 4k photo-textured hybrid mesh…', 40);
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass141` : `${rawHybridUrl}?v=pass141`;
+    setLoading(true, 'loading 4k apartment twin…', 40);
     try {
       if (await urlExists(rawHybridUrl)) {
         await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity);
         initLiveClocks(simRootEntity);
-        liveWorld = createLiveWorld(app, simRootEntity, cameraEntity, collisionGrid, practicalLightsRoot);
+        liveWorld = createLiveWorld(app, simRootEntity, cameraEntity, collisionGrid, practicalLightsRoot, {
+          onTapTidbyt: () => {
+            if (!liveClocks || !liveClocks.tidbyt) return 'tidbyt';
+            liveClocks.tidbyt.styleOffset = ((liveClocks.tidbyt.styleOffset || 0) + 1) % liveClocks.tidbyt.styles.length;
+            renderTidbytFrame(Date.now());
+            return `tidbyt · ${liveClocks.tidbyt.activeStyle}`;
+          },
+        });
+        if (lastPresence) liveWorld.setPresence(lastPresence);
+        simRootEntity.enabled = state.viewMode === 'sim';
         setLoading(false, 'ready', 100);
-        showToast('hybrid 4k · live tidbyt · bensonperry.com · real mirrors');
       } else {
         setLoading(false);
         showToast('hybrid 4k mesh still baking…');
@@ -1218,6 +1236,7 @@ function loadSplat(url, filename = null) {
 
     const rot = (sceneConfig && sceneConfig.rotationEuler) || [0, 0, 0];
     splatEntity.setLocalEulerAngles(rot[0], rot[1], rot[2]);
+    splatEntity.enabled = state.viewMode === 'splat';
     app.root.addChild(splatEntity);
 
     applyFidelity();
@@ -1252,7 +1271,13 @@ function bindInputEvents() {
 
   document.addEventListener('pointerlockchange', () => {
     state.pointerLocked = document.pointerLockElement === canvas;
-    if (state.pointerLocked) {
+    if (els.reticle) {
+      els.reticle.classList.toggle('hidden', !state.pointerLocked);
+      els.reticle.classList.remove('active');
+    }
+    if (!state.pointerLocked) {
+      setInteractPrompt(null);
+    } else {
       showToast('drone flight active — press esc for cursor');
     }
     updateHintLine();
@@ -1272,8 +1297,24 @@ function bindInputEvents() {
       return;
     }
 
+    if (e.button === 0 && state.pointerLocked) {
+      if (state.viewMode === 'sim' && liveWorld) {
+        const msg = liveWorld.interactCenter();
+        if (msg) showToast(msg);
+      }
+      return;
+    }
+
     if (state.navMode === 'drone' && e.button === 0 && !state.pointerLocked) {
-      // Request Pointer Lock on left-click for silky drone steering
+      // Allow clicking interactive props directly without locking cursor first
+      if (state.viewMode === 'sim' && liveWorld) {
+        const msg = liveWorld.interactScreen(e.clientX, e.clientY);
+        if (msg) {
+          showToast(msg);
+          return;
+        }
+      }
+      // Otherwise request Pointer Lock on left-click for silky drone steering
       canvas.requestPointerLock?.();
       return;
     }
@@ -1317,7 +1358,18 @@ function bindInputEvents() {
       return;
     }
 
-    if (!state.dragging) return;
+    if (!state.dragging) {
+      if (state.viewMode === 'sim' && liveWorld) {
+        const hit = liveWorld.hoverScreen(e.clientX, e.clientY);
+        canvas.style.cursor = hit ? 'pointer' : '';
+        setInteractPrompt(hit);
+      } else {
+        canvas.style.cursor = '';
+        setInteractPrompt(null);
+      }
+      return;
+    }
+
     const dx = e.clientX - state.lastX;
     const dy = e.clientY - state.lastY;
     if (Math.hypot(dx, dy) > 2) state.dragMoved = true;
@@ -1331,10 +1383,24 @@ function bindInputEvents() {
     }
   });
 
+  canvas.addEventListener('pointerleave', () => {
+    if (!state.pointerLocked) {
+      canvas.style.cursor = '';
+      setInteractPrompt(null);
+    }
+  });
+
   const endPointer = (e) => {
     state.touches.delete(e.pointerId);
     if (state.touches.size < 2) state.lastPinchDist = 0;
-    if (e.pointerType !== 'touch') state.dragging = false;
+    if (e.pointerType !== 'touch') {
+      const wasClick = state.dragging && !state.dragMoved && state.dragButton === 0;
+      state.dragging = false;
+      if (wasClick && state.navMode === 'orbit' && state.viewMode === 'sim' && liveWorld) {
+        const msg = liveWorld.interactScreen(e.clientX, e.clientY);
+        if (msg) showToast(msg);
+      }
+    }
   };
   canvas.addEventListener('pointerup', endPointer);
   canvas.addEventListener('pointercancel', endPointer);
@@ -1347,8 +1413,7 @@ function bindInputEvents() {
       if (state.navMode === 'drone' && state.pointerLocked) {
         // Scroll adjusts drone throttle speed while flying!
         const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-        state.moveSpeed = pc.math.clamp(+(state.moveSpeed * factor).toFixed(2), 0.2, 4.0);
-        applyFidelity();
+        state.moveSpeed = pc.math.clamp(+(state.moveSpeed * factor).toFixed(2), 0.3, 3.0);
         showToast(`drone speed ${state.moveSpeed.toFixed(1)}×`);
       } else {
         const delta = -Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.003 * state.moveSpeed;
@@ -1366,9 +1431,7 @@ function bindInputEvents() {
     if (['w', 'a', 's', 'd', 'q', 'e', ' ', 'control', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       state.tween = null;
     }
-    if (k === 'c' && !e.ctrlKey && !e.metaKey) {
-      copyCurrentView();
-    } else if (k === 't' && !e.ctrlKey && !e.metaKey && liveClocks && liveClocks.tidbyt) {
+    if (k === 't' && !e.ctrlKey && !e.metaKey && liveClocks && liveClocks.tidbyt) {
       liveClocks.tidbyt.styleOffset = ((liveClocks.tidbyt.styleOffset || 0) + 1) % liveClocks.tidbyt.styles.length;
       renderTidbytFrame(Date.now());
       showToast(`tidbyt style · ${liveClocks.tidbyt.activeStyle}`);
@@ -1385,24 +1448,6 @@ function bindInputEvents() {
 
   window.addEventListener('blur', () => {
     state.keys.clear();
-  });
-
-  // Drag & drop local .ply / .sog files
-  window.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    els.dropOverlay.classList.remove('hidden');
-  });
-  window.addEventListener('dragleave', (e) => {
-    if (e.relatedTarget === null) els.dropOverlay.classList.add('hidden');
-  });
-  window.addEventListener('drop', (e) => {
-    e.preventDefault();
-    els.dropOverlay.classList.add('hidden');
-    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (file) {
-      const blobUrl = URL.createObjectURL(file);
-      loadSplat(blobUrl, file.name);
-    }
   });
 }
 
@@ -1448,23 +1493,6 @@ function dollyCamera(amount) {
   applyCameraTransform();
 }
 
-function copyCurrentView() {
-  const target = state.pos.clone().add(getForwardVec().scale(1.8));
-  const payload = {
-    name: 'custom view',
-    position: [+state.pos.x.toFixed(3), +state.pos.y.toFixed(3), +state.pos.z.toFixed(3)],
-    target: [+target.x.toFixed(3), +target.y.toFixed(3), +target.z.toFixed(3)],
-  };
-  const text = JSON.stringify(payload, null, 2);
-  navigator.clipboard?.writeText(text).then(
-    () => showToast('copied camera view json'),
-    () => {
-      console.log(text);
-      showToast('logged camera view to console');
-    }
-  );
-}
-
 function bindUiControls() {
   els.themeToggle.addEventListener('click', () => {
     const cur = document.documentElement.getAttribute('data-theme') || 'dark';
@@ -1474,13 +1502,23 @@ function bindUiControls() {
     syncThemeButton();
   });
 
+  if (els.soundToggle) {
+    els.soundToggle.addEventListener('click', () => {
+      if (!liveWorld) {
+        showToast('audio available once apartment finishes loading');
+        return;
+      }
+      const on = liveWorld.toggleSound();
+      els.soundToggle.textContent = on ? 'sound on' : 'sound off';
+      els.soundToggle.setAttribute('aria-pressed', String(on));
+      els.soundToggle.classList.toggle('active', on);
+      showToast(on ? 'spatial room audio on' : 'spatial room audio muted');
+    });
+  }
+
   els.fidelityToggle.addEventListener('click', () => {
     const collapsed = els.fidelityPanel.classList.toggle('collapsed');
     els.fidelityToggle.setAttribute('aria-expanded', String(!collapsed));
-  });
-
-  document.querySelectorAll('[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => selectPreset(btn.dataset.preset));
   });
 
   document.querySelectorAll('[data-nav]').forEach((btn) => {
@@ -1500,43 +1538,6 @@ function bindUiControls() {
       showToast(state.wallCollision ? 'solid wall collisions on' : 'noclip mode (fly through walls)');
     });
   }
-
-  els.sliderDpr.addEventListener('input', () => {
-    clearPresetHighlight();
-    state.dpr = parseFloat(els.sliderDpr.value);
-    applyFidelity();
-  });
-
-  els.sliderLod.addEventListener('input', () => {
-    clearPresetHighlight();
-    state.lodScale = parseFloat(els.sliderLod.value);
-    state.budget = state.lodScale > 3.0 ? 0 : Math.round(650_000 * state.lodScale);
-    applyFidelity();
-  });
-
-  els.sliderFov.addEventListener('input', () => {
-    state.fov = parseFloat(els.sliderFov.value);
-    applyFidelity();
-  });
-
-  els.sliderSpeed.addEventListener('input', () => {
-    state.moveSpeed = parseFloat(els.sliderSpeed.value);
-    applyFidelity();
-  });
-
-  els.btnCopyCam.addEventListener('click', copyCurrentView);
-  els.btnResetCam.addEventListener('click', () => {
-    const first = sceneConfig && sceneConfig.bookmarks && sceneConfig.bookmarks[0];
-    if (first) setCameraPose(first.position, first.target, false);
-  });
-
-  els.fileInput.addEventListener('change', (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (file) {
-      const blobUrl = URL.createObjectURL(file);
-      loadSplat(blobUrl, file.name);
-    }
-  });
 }
 
 function updateLoop(dt) {
@@ -1672,14 +1673,14 @@ async function init() {
   fillLightEntity.setLocalEulerAngles(-35, -145, 0);
   app.root.addChild(fillLightEntity);
 
-  loadCollisionGrid((sceneConfig && sceneConfig.collisionUrl) || './assets/collision.json');
+  await loadCollisionGrid((sceneConfig && sceneConfig.collisionUrl) || './assets/collision.json');
 
   if (sceneConfig.bookmarks && sceneConfig.bookmarks.length > 0) {
     renderBookmarks(sceneConfig.bookmarks);
     setCameraPose(sceneConfig.bookmarks[0].position, sceneConfig.bookmarks[0].target, true);
   }
 
-  selectPreset(sceneConfig.defaultPreset || 'high');
+  applyFidelity();
   updateHintLine();
 
   let frameCount = 0;
@@ -1687,7 +1688,15 @@ async function init() {
   app.on('update', (dt) => {
     updateLoop(dt);
     updateLiveClocks();
-    if (liveWorld) liveWorld.update(dt, state, Boolean(simRootEntity && simRootEntity.enabled));
+    const simActive = Boolean(simRootEntity && simRootEntity.enabled);
+    if (liveWorld) {
+      liveWorld.update(dt, state, simActive);
+      if (state.pointerLocked && simActive) {
+        const hit = liveWorld.hoverCenter();
+        if (els.reticle) els.reticle.classList.toggle('active', Boolean(hit));
+        setInteractPrompt(hit);
+      }
+    }
     frameCount++;
     elapsed += dt;
     if (elapsed >= 0.5) {
@@ -1695,20 +1704,14 @@ async function init() {
       const w = app.graphicsDevice.width;
       const h = app.graphicsDevice.height;
       const colTag = collisionGrid && collisionGrid.version === 2 ? ' · col v2' : '';
-      els.statsLine.textContent = `${fps} fps · ${rendererLabel} · ${w}×${h}${colTag}`;
+      if (els.statsLine) els.statsLine.textContent = `${fps} fps · ${rendererLabel} · ${w}×${h}${colTag}`;
       frameCount = 0;
       elapsed = 0;
     }
   });
 
-  const primaryOk = sceneConfig.sceneUrl && (await urlExists(sceneConfig.sceneUrl));
-  if (primaryOk) {
-    loadSplat(sceneConfig.sceneUrl);
-  } else if (sceneConfig.fallbackSceneUrl && (await urlExists(sceneConfig.fallbackSceneUrl))) {
-    loadSplat(sceneConfig.fallbackSceneUrl);
-  } else {
-    setLoading(true, 'no scene yet — drop a .ply or .sog file here, or run pipeline.py', 100);
-  }
+  // Boot straight into Hybrid 4K + Drone Fly + Walls On (splat lazy-loads only if selected)
+  await setViewMode('sim');
 }
 
   // Expose clean inspection/verification helper on window for live QA

@@ -122,6 +122,104 @@ body {
   color: var(--ink);
 }
 
+.presence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--panel-border);
+  font-size: 0.76rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.presence-pill.hidden {
+  display: none;
+}
+
+.presence-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8e9096;
+  flex-shrink: 0;
+}
+
+.presence-pill.is-online .presence-dot {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
+}
+
+.presence-pill.is-league .presence-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+}
+
+.presence-pill.is-spotify .presence-dot {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
+}
+
+.reticle {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 22;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.reticle.active {
+  transform: scale(1.65);
+  background: #34d399;
+}
+
+.reticle.hidden {
+  display: none;
+}
+
+.interact-prompt {
+  position: fixed;
+  top: calc(50% + 22px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  pointer-events: none;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  color: var(--ink);
+  background: var(--pill-bg);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  white-space: nowrap;
+}
+
+.interact-prompt.hidden {
+  display: none;
+}
+
+.shortcuts-note {
+  margin-top: 6px;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+  line-height: 1.35;
+}
+
+.pill-btn.active {
+  border-color: var(--ink);
+  background: var(--seg-active-bg);
+  color: var(--seg-active-ink);
+}
+
 .hint-line {
   margin: 8px 0 0 6px;
   font-size: 0.8rem;
@@ -412,7 +510,7 @@ input[type="range"]::-moz-range-thumb {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 70px;
+  bottom: 106px;
   transform: translateX(-50%);
   z-index: 50;
   background: var(--seg-active-bg);

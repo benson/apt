@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>apartment — benson perry</title>
-  <meta name="description" content="interactive 3d gaussian splat walkthrough of my apartment." />
-  <link rel="stylesheet" href="./style.css" />
+  <meta name="description" content="interactive live 3d twin of my brooklyn apartment." />
+  <link rel="stylesheet" href="./style.css?v=live5" />
   <script>
     // Sync light/dark theme before first paint (matches bensonperry.com)
     (function () {
@@ -22,7 +22,11 @@
   <div id="viewport-wrap">
     <canvas id="splat-canvas" tabindex="0"></canvas>
 
-    <!-- Loading & drop overlay -->
+    <!-- Subtle center reticle (visible only in pointer-lock drone flight) & interactive hover prompt -->
+    <div id="reticle" class="reticle hidden" aria-hidden="true"></div>
+    <div id="interact-prompt" class="interact-prompt hidden" role="status" aria-live="polite"></div>
+
+    <!-- Loading overlay -->
     <div id="loading-overlay" class="overlay">
       <div class="loading-card">
         <div class="loading-title">loading apartment…</div>
@@ -33,84 +37,40 @@
       </div>
     </div>
 
-    <div id="drop-overlay" class="overlay hidden">
-      <div class="drop-card">drop a .ply or .sog file to preview</div>
-    </div>
-
     <!-- Top-left editorial header matching bensonperry.com -->
     <header class="hud-header">
       <div class="brand-row">
         <a class="back-link" href="/" title="back to bensonperry.com">← benson perry</a>
         <span class="sep">/</span>
         <h1 class="page-title">apartment</h1>
+        <span id="presence-pill" class="presence-pill hidden" title="live pc status"></span>
       </div>
       <p class="hint-line" id="hint-line">
-        click viewport to fly drone · wasd move · space/q up &amp; down · shift boost · esc cursor
+        click viewport to fly drone · wasd move · space/q up &amp; down · click tv/lamps/echo/vinyl
       </p>
     </header>
 
     <!-- Top-right pill controls -->
     <div class="hud-top-right">
-      <button id="fidelity-toggle" class="pill-btn" type="button" aria-expanded="true">
-        fidelity
+      <button id="sound-toggle" class="pill-btn" type="button" aria-pressed="false" title="toggle spatial room audio">
+        sound off
+      </button>
+      <button id="fidelity-toggle" class="pill-btn" type="button" aria-expanded="false">
+        menu
       </button>
       <button id="theme-toggle" class="pill-btn" type="button" aria-label="toggle color theme">
         light
       </button>
     </div>
 
-    <!-- Collapsible Fidelity & Controls panel -->
-    <aside id="fidelity-panel" class="panel" aria-label="fidelity and navigation controls">
-      <div class="panel-section">
-        <div class="section-label">fidelity preset</div>
-        <div class="preset-row" role="group" aria-label="fidelity presets">
-          <button class="seg-btn" data-preset="low" type="button">low</button>
-          <button class="seg-btn" data-preset="medium" type="button">med</button>
-          <button class="seg-btn active" data-preset="high" type="button">high</button>
-          <button class="seg-btn" data-preset="ultra" type="button">ultra</button>
-        </div>
-      </div>
-
-      <div class="panel-section sliders">
-        <label class="slider-row">
-          <span class="slider-head">
-            <span>resolution</span>
-            <span id="val-dpr" class="mono">1.25×</span>
-          </span>
-          <input id="slider-dpr" type="range" min="0.5" max="2.0" step="0.05" value="1.25" />
-        </label>
-
-        <label class="slider-row">
-          <span class="slider-head">
-            <span>lod detail</span>
-            <span id="val-lod" class="mono">1.5×</span>
-          </span>
-          <input id="slider-lod" type="range" min="0.25" max="4.0" step="0.05" value="1.5" />
-        </label>
-
-        <label class="slider-row">
-          <span class="slider-head">
-            <span>field of view</span>
-            <span id="val-fov" class="mono">65°</span>
-          </span>
-          <input id="slider-fov" type="range" min="40" max="90" step="1" value="65" />
-        </label>
-
-        <label class="slider-row">
-          <span class="slider-head">
-            <span>drone speed</span>
-            <span id="val-speed" class="mono">1.0×</span>
-          </span>
-          <input id="slider-speed" type="range" min="0.2" max="4.0" step="0.1" value="1.0" />
-        </label>
-      </div>
-
+    <!-- Compact collapsible Menu drawer (hidden by default) -->
+    <aside id="fidelity-panel" class="panel collapsed" aria-label="view and navigation controls">
       <div class="panel-section">
         <div class="section-label">view mode</div>
         <div class="preset-row" role="group" aria-label="scene representation">
-          <button class="seg-btn active" data-mode="splat" type="button">splat</button>
+          <button class="seg-btn active" data-mode="sim" type="button">hybrid 4k</button>
+          <button class="seg-btn" data-mode="splat" type="button">splat</button>
           <button class="seg-btn" data-mode="mesh" type="button">solid mesh</button>
-          <button class="seg-btn" data-mode="sim" type="button">hybrid 4k</button>
         </div>
       </div>
 
@@ -125,14 +85,7 @@
 
       <div class="panel-section panel-footer">
         <div id="stats-line" class="mono stats-line">-- fps · --</div>
-        <div class="action-links">
-          <button id="btn-copy-cam" class="text-btn" type="button" title="copy current camera pose json">copy view</button>
-          <button id="btn-reset-cam" class="text-btn" type="button">reset</button>
-          <label class="text-btn file-label" title="load local .ply or .sog">
-            open file
-            <input id="file-input" type="file" accept=".ply,.sog,.splat" hidden />
-          </label>
-        </div>
+        <div class="shortcuts-note">t tidbyt · f fan · m mirrors · click lamps/tv/echo</div>
       </div>
     </aside>
 
@@ -143,6 +96,6 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./viewer.js?v=live4"></script>
+  <script type="module" src="./viewer.js?v=live5"></script>
 </body>
 </html>
