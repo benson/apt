@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live7';
+import { createLiveWorld } from './live_world.js?v=live8';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -1139,7 +1139,7 @@ async function setViewMode(mode) {
     }
   } else if (mode === 'mesh' && !meshEntity) {
     const rawMeshUrl = (sceneConfig && sceneConfig.meshUrl) || './assets/apartment_mesh.glb';
-    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass141` : `${rawMeshUrl}?v=pass141`;
+    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass143` : `${rawMeshUrl}?v=pass143`;
     if (await urlExists(rawMeshUrl)) {
       setLoading(true, 'loading solid 3d mesh…', 45);
       try {
@@ -1159,7 +1159,7 @@ async function setViewMode(mode) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
     const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass141` : `${rawHybridUrl}?v=pass141`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass143` : `${rawHybridUrl}?v=pass143`;
     setLoading(true, 'loading 4k apartment twin…', 40);
     try {
       if (await urlExists(rawHybridUrl)) {

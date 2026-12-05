@@ -23,13 +23,13 @@ const FALLBACK_SPOTIFY = {
 };
 
 const FALLBACK_LEAGUE = {
-  blurb: 'played 22 aram mayhem games in the last week, went 10-12',
+  ddragonVersion: '16.23.1',
   recent: [
-    { champion: 'KogMaw', win: false, kills: 7, deaths: 14, assists: 20, damage: 22443, minutes: 15, queue: 'aram mayhem' },
-    { champion: 'Xerath', win: false, kills: 8, deaths: 10, assists: 20, damage: 28252, minutes: 16, queue: 'aram mayhem' },
-    { champion: 'Lillia', win: true, kills: 18, deaths: 11, assists: 29, damage: 81647, minutes: 16, queue: 'aram mayhem' },
-    { champion: 'Swain', win: false, kills: 16, deaths: 16, assists: 33, damage: 31656, minutes: 20, queue: 'aram mayhem' },
-    { champion: 'Nunu', win: true, kills: 10, deaths: 12, assists: 31, damage: 32761, minutes: 13, queue: 'aram mayhem' },
+    { gameId: '1', startedAt: Date.now() - 2 * 3600e3, champion: 'Caitlyn', win: false, kills: 9, deaths: 14, assists: 21, damage: 41758, minutes: 17, queue: 'aram mayhem' },
+    { gameId: '2', startedAt: Date.now() - 3 * 3600e3, champion: 'Nunu', win: false, kills: 16, deaths: 16, assists: 37, damage: 68110, minutes: 23, queue: 'aram mayhem' },
+    { gameId: '3', startedAt: Date.now() - 17 * 3600e3, champion: 'Tristana', win: true, kills: 8, deaths: 12, assists: 32, damage: 47926, minutes: 17, queue: 'aram mayhem' },
+    { gameId: '4', startedAt: Date.now() - 18 * 3600e3, champion: 'Karma', win: true, kills: 6, deaths: 8, assists: 56, damage: 43736, minutes: 20, queue: 'aram mayhem' },
+    { gameId: '5', startedAt: Date.now() - 19 * 3600e3, champion: 'Caitlyn', win: true, kills: 6, deaths: 6, assists: 26, damage: 35612, minutes: 16, queue: 'aram mayhem' },
   ],
 };
 
@@ -886,12 +886,38 @@ function createLiveTvController(device, tvMat) {
     return out;
   }
 
+  const champImgs = new Map();
+  let ddragonVer = '16.23.1';
+
+  function preloadChampIcons(games, ver) {
+    const v = ver || ddragonVer;
+    for (const gm of games || []) {
+      const ch = String(gm && gm.champion || '').trim();
+      if (!ch || champImgs.has(ch)) continue;
+      champImgs.set(ch, null);
+      const im = new Image();
+      im.crossOrigin = 'anonymous';
+      im.onload = () => champImgs.set(ch, im);
+      im.src = `https://ddragon.leagueoflegends.com/cdn/${encodeURIComponent(v)}/img/champion/${encodeURIComponent(ch)}.png`;
+    }
+  }
+
+  // Real looping wood-burning hearth fireplace video (`assets/fireplace.mp4`)
+  const fireVideo = document.createElement('video');
+  fireVideo.src = './assets/fireplace.mp4';
+  fireVideo.muted = true;
+  fireVideo.loop = true;
+  fireVideo.playsInline = true;
+  fireVideo.preload = 'auto';
+  fireVideo.crossOrigin = 'anonymous';
+
   Promise.all([
     fetchHomepageSpotify(),
-    fetchJsonWithFallback(['../league-history.json', 'https://bensonperry.com/league-history.json'], FALLBACK_LEAGUE),
+    fetchJsonWithFallback(['../league-history.json', 'https://bensonperry.com/league-history.json'], null),
     fetchJsonWithFallback(['../league-client-history.json', 'https://bensonperry.com/league-client-history.json'], null),
   ]).then(([sp, lg, lgClient]) => {
     if (sp) spotify = sp;
+    if (lg && lg.ddragonVersion) ddragonVer = lg.ddragonVersion;
     const byId = new Map();
     for (const g of (lgClient && Array.isArray(lgClient.games) ? lgClient.games : [])) {
       if (g && g.gameId) byId.set(String(g.gameId), g);
@@ -900,21 +926,21 @@ function createLiveTvController(device, tvMat) {
       if (g && g.gameId) byId.set(String(g.gameId), g);
     }
     const mergedRecent = [...byId.values()]
+      .filter((g) => !((Number(g.minutes || 0) <= 3) && (Number(g.kills || 0) + Number(g.deaths || 0) + Number(g.assists || 0) === 0)))
       .sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))
       .slice(0, 5);
     if (mergedRecent.length) {
-      league = {
-        blurb: (lg && lg.blurb && lg.blurb !== 'no games this week') ? lg.blurb : 'recent aram mayhem · last 5 games',
-        recent: mergedRecent,
-      };
+      league = { ddragonVersion: ddragonVer, recent: mergedRecent };
     } else if (lg && Array.isArray(lg.recent) && lg.recent.length) {
       league = lg;
     }
     preloadArt(spotify.recent);
     preloadArt(spotify.onRepeat);
+    preloadChampIcons(league.recent, ddragonVer);
   });
   preloadArt(spotify.recent);
   preloadArt(spotify.onRepeat);
+  preloadChampIcons(league.recent, ddragonVer);
 
   const embers = [...Array(36)].map(() => ({
     x: 110 + Math.random() * 420,
@@ -1061,85 +1087,91 @@ function createLiveTvController(device, tvMat) {
 
       ctx.fillStyle = '#38bdf8';
       ctx.font = '700 13px system-ui, sans-serif';
-      ctx.fillText('LEAGUE OF LEGENDS · RECENT GAMES', 34, 38);
+      ctx.fillText('LEAGUE OF LEGENDS · RECENT ARAM MAYHEM', 30, 34);
       ctx.fillStyle = '#64748b';
-      ctx.font = '12px ui-monospace, monospace';
-      ctx.fillText('CLICK TV TO SWITCH', W - 168, 38);
-
-      ctx.fillStyle = '#f1f5f9';
-      ctx.font = '400 20px Georgia, serif';
-      ctx.fillText(String(league.blurb || 'recent league matches'), 34, 70);
+      ctx.font = '11px ui-monospace, monospace';
+      ctx.fillText('CLICK TV TO SWITCH', W - 158, 34);
 
       const games = (league.recent || []).slice(0, 5);
-      let gy = 96;
+      const maxDmg = Math.max(45000, ...games.map((m) => Number(m.damage || 0)));
+      const nowMs = Date.now();
+      let gy = 54;
       for (const gm of games) {
         const win = Boolean(gm.win);
         ctx.fillStyle = win ? 'rgba(34, 197, 94, 0.14)' : 'rgba(239, 68, 68, 0.14)';
-        ctx.fillRect(34, gy, W - 68, 42);
+        ctx.fillRect(30, gy, W - 60, 50);
         ctx.fillStyle = win ? '#22c55e' : '#ef4444';
-        ctx.fillRect(34, gy, 5, 42);
+        ctx.fillRect(30, gy, 5, 50);
 
-        ctx.font = '700 13px ui-monospace, monospace';
-        ctx.fillText(win ? 'WIN' : 'LOSS', 50, gy + 26);
+        // Champion square icon from Data Dragon
+        const ch = String(gm.champion || '?');
+        const cim = champImgs.get(ch);
+        if (cim) {
+          ctx.drawImage(cim, 44, gy + 7, 36, 36);
+        } else {
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+          ctx.fillRect(44, gy + 7, 36, 36);
+        }
+        ctx.strokeStyle = win ? 'rgba(52,211,153,0.45)' : 'rgba(248,113,113,0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(44, gy + 7, 36, 36);
+
+        ctx.fillStyle = win ? '#4ade80' : '#f87171';
+        ctx.font = '700 12px ui-monospace, monospace';
+        ctx.fillText(win ? 'WIN' : 'LOSS', 92, gy + 22);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '11px ui-monospace, monospace';
+        let ageTxt = '';
+        if (gm.startedAt) {
+          const hrs = Math.max(0, (nowMs - Number(gm.startedAt)) / 3600000);
+          ageTxt = hrs < 1 ? 'just now' : hrs < 24 ? `${Math.round(hrs)}h ago` : `${Math.round(hrs / 24)}d ago`;
+        }
+        ctx.fillText(ageTxt, 92, gy + 38);
 
         ctx.fillStyle = '#f8fafc';
         ctx.font = '600 16px system-ui, sans-serif';
-        ctx.fillText(String(gm.champion || '?'), 108, gy + 26);
+        ctx.fillText(ch.slice(0, 14), 160, gy + 30);
+
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '600 15px ui-monospace, monospace';
+        ctx.fillText(`${gm.kills}/${gm.deaths}/${gm.assists}`, 284, gy + 30);
+
+        // Relative damage bar
+        const dmgFrac = Math.min(1, Number(gm.damage || 0) / maxDmg);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(382, gy + 19, 112, 12);
+        ctx.fillStyle = win ? '#38bdf8' : '#f59e0b';
+        ctx.fillRect(382, gy + 19, Math.max(4, Math.round(112 * dmgFrac)), 12);
 
         ctx.fillStyle = '#cbd5e1';
-        ctx.font = '15px ui-monospace, monospace';
-        ctx.fillText(`${gm.kills}/${gm.deaths}/${gm.assists}`, 248, gy + 26);
-
-        // Damage bar
-        const dmgFrac = Math.min(1, (gm.damage || 15000) / 85000);
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
-        ctx.fillRect(360, gy + 15, 130, 12);
-        ctx.fillStyle = win ? '#38bdf8' : '#f59e0b';
-        ctx.fillRect(360, gy + 15, Math.round(130 * dmgFrac), 12);
-
-        ctx.fillStyle = '#94a3b8';
         ctx.font = '12px ui-monospace, monospace';
-        ctx.fillText(`${Math.round((gm.damage || 0) / 1000)}k dmg · ${gm.minutes || 15}m`, 502, gy + 26);
-        gy += 48;
+        ctx.fillText(`${Math.round((gm.damage || 0) / 1000)}k · ${gm.minutes || 15}m`, 504, gy + 30);
+        gy += 58;
       }
       return;
     }
 
-    // Mode: Cozy fireplace / ambient embers
-    const fg = ctx.createRadialGradient(W * 0.5, H * 0.85, 20, W * 0.5, H * 0.72, 340);
+    // Mode: REAL looping wood-burning hearth fireplace video (`assets/fireplace.mp4`)!
+    if (fireVideo && fireVideo.readyState >= 2) {
+      if (fireVideo.paused) fireVideo.play().catch(() => {});
+      ctx.drawImage(fireVideo, 0, 0, W, H);
+      // Subtle top-right hint that fades gently
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.fillRect(W - 166, 14, 148, 22);
+      ctx.fillStyle = 'rgba(255, 232, 200, 0.72)';
+      ctx.font = '11px ui-monospace, monospace';
+      ctx.fillText('CLICK TV TO SWITCH', W - 156, 29);
+      return;
+    }
+
+    // Brief warm hearth backdrop only while video buffers first frame
+    const fg = ctx.createRadialGradient(W * 0.5, H * 0.80, 20, W * 0.5, H * 0.65, 340);
     fg.addColorStop(0, '#ff9f1c');
-    fg.addColorStop(0.35, '#d9480f');
-    fg.addColorStop(0.75, '#421308');
+    fg.addColorStop(0.45, '#7c2d12');
     fg.addColorStop(1, '#0a0606');
     ctx.fillStyle = fg;
     ctx.fillRect(0, 0, W, H);
-    // Animated flame tongues
-    for (let i = 0; i < 9; i++) {
-      const fx = 140 + i * 45 + Math.sin(tSec * 3.8 + i * 1.7) * 12;
-      const fh = 95 + 48 * Math.sin(tSec * 5.2 + i * 2.1);
-      const flg = ctx.createRadialGradient(fx, H - 55, 4, fx, H - 55 - fh * 0.35, fh);
-      flg.addColorStop(0, 'rgba(255, 245, 175, 0.92)');
-      flg.addColorStop(0.45, 'rgba(255, 120, 18, 0.65)');
-      flg.addColorStop(1, 'rgba(255, 40, 0, 0)');
-      ctx.fillStyle = flg;
-      ctx.beginPath();
-      ctx.ellipse(fx, H - 55 - fh * 0.25, 36, fh * 0.68, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Charred fireplace logs
-    ctx.fillStyle = '#1e100a';
-    ctx.fillRect(120, H - 54, 400, 26);
-    ctx.fillRect(160, H - 72, 320, 22);
-    // Rising glowing embers
-    for (const e of embers) {
-      e.y -= e.vy;
-      e.x += Math.sin(tSec * 2.5 + e.ph) * 0.7;
-      if (e.y < 24) { e.y = H - 65; e.x = 130 + Math.random() * 380; }
-      ctx.fillStyle = 'rgba(255, 220, 110, 0.85)';
-      ctx.beginPath();
-      ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 
   const tex = new pc.Texture(device, {
@@ -1167,6 +1199,11 @@ function createLiveTvController(device, tvMat) {
     cycleMode: () => {
       modeIdx = (modeIdx + 1) % MODES.length;
       const m = MODES[modeIdx];
+      if (m === 'fireplace') {
+        fireVideo.play().catch(() => {});
+      } else if (!fireVideo.paused) {
+        fireVideo.pause();
+      }
       tvMat.emissive.set(m === 'off' ? 0.15 : 1.0, m === 'off' ? 0.15 : 1.0, m === 'off' ? 0.18 : 1.0);
       tvMat.update();
       lastMs = 0;
@@ -1176,7 +1213,8 @@ function createLiveTvController(device, tvMat) {
     getSpotifyTracks: () => getAllSpotifyAlbums(),
     getArtImage: (item) => getArtForItem(item),
     update: (tSec, perfNow, presence) => {
-      if (perfNow - lastMs < 95) return;
+      const interval = MODES[modeIdx] === 'fireplace' ? 42 : 95;
+      if (perfNow - lastMs < interval) return;
       lastMs = perfNow;
       draw(tSec, presence);
       tex.upload();
@@ -1649,6 +1687,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
 
   const echoRingMat = mats.get('mat_echo_ring');
   const pcLedMat = mats.get('mat_pc_pwr_led');
+  const steamLedMat = mats.get('mat_steam_led');
   const vinylMat = mats.get('mat_at_the_gates');
   const origVinylTex = vinylMat ? vinylMat.diffuseMap : null;
   let vinylIdx = -1; // -1 = original At the Gates!
@@ -1760,7 +1799,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     { id: 'echo_dot', label: 'click · ping amazon echo dot', posW: toW(7.575, 0.81, 1.385), radius: 0.16, maxDist: 3.8 },
     { id: 'tidbyt', label: 'click · tap tidbyt background', posW: toW(-3.83, 1.60, -0.78), radius: 0.17, maxDist: 3.8 },
     { id: 'vinyl', label: 'click · swap vinyl cover (spotify)', posW: toW(-4.18, 1.22, -0.88), radius: 0.20, maxDist: 3.8 },
-    { id: 'fan', label: 'click · cycle ceiling fan speed', posW: toW(-4.75, 2.52, 0.20), radius: 0.45, maxDist: 5.0 },
+    { id: 'fan', label: 'click · cycle ceiling fans speed', posW: toW(-4.75, 2.52, 0.20), radius: 0.45, maxDist: 5.0 },
+    { id: 'fan', label: 'click · cycle ceiling fans speed', posW: toW(2.76, 2.52, -0.10), radius: 0.42, maxDist: 5.0 },
+    { id: 'fan', label: 'click · cycle ceiling fans speed', posW: toW(6.20, 2.52, 0.25), radius: 0.45, maxDist: 5.0 },
   ];
 
   const rayOrigin = new pc.Vec3();
@@ -1841,6 +1882,12 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     rootEntity.findByName('anim_ceiling_fan'),
     rootEntity.findByName('anim_ceiling_fan_s0'),
     rootEntity.findByName('anim_ceiling_fan_s1'),
+    rootEntity.findByName('anim_office_fan'),
+    rootEntity.findByName('anim_office_fan_s0'),
+    rootEntity.findByName('anim_office_fan_s1'),
+    rootEntity.findByName('anim_bedroom_fan'),
+    rootEntity.findByName('anim_bedroom_fan_s0'),
+    rootEntity.findByName('anim_bedroom_fan_s1'),
   ].filter(Boolean);
 
   const plants = [];
@@ -2011,6 +2058,13 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         pcLedMat.emissive.set(0.75 * p, 0.92 * p, 1.0 * p);
       }
       pcLedMat.update();
+    }
+
+    // H2) Valve Steam Machine customizable front LED bar subtle SteamOS pulse
+    if (steamLedMat) {
+      const sp = 0.68 + 0.32 * Math.sin(totalTime * 1.9);
+      steamLedMat.emissive.set(0.18 * sp, 0.72 * sp, 1.0 * sp);
+      steamLedMat.update();
     }
 
     // I) Window daylight warmth sync
