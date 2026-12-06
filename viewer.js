@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live29';
+import { createLiveWorld } from './live_world.js?v=live30';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -68,11 +68,9 @@ const state = {
   lastPinchDist: 0,
 };
 
-function showToast(msg) {
-  els.toast.textContent = msg;
-  els.toast.classList.remove('hidden');
-  clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => els.toast.classList.add('hidden'), 1800);
+function showToast() {
+  // Action toast popups disabled for a cleaner, more immersive experience
+  if (els.toast) els.toast.classList.add('hidden');
 }
 
 function setLoading(visible, status = '', progress = null) {
