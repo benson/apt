@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live25';
+import { createLiveWorld } from './live_world.js?v=live26';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),

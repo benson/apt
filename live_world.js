@@ -1621,83 +1621,70 @@ function createSpatialSoundscape(collisionGrid) {
 }
 
 // =============================================================================
-// 5. CUTE HOVERING MINI CINEWHOOP FPV DRONE (visible ONLY inside real mirrors!)
+// 5. TINY FLYING FLAPPING MINI-BENSON AVATAR (visible ONLY inside real mirrors!)
+//    (Bald + short beard, Only NY forest-green puffer, black jeans, Adidas Sambas,
+//     flying horizontally belly-down with articulated flapping arms!)
 // =============================================================================
-function buildCinewhoopDroneEntity(app, droneLayerId) {
-  const root = new pc.Entity('fpv-drone-self');
-  const bodyRoot = new pc.Entity('fpv-drone-body');
+function buildFlyingBensonEntity(app, droneLayerId) {
+  const root = new pc.Entity('flying-benson-self');
+  const bodyRoot = new pc.Entity('flying-benson-body');
   root.addChild(bodyRoot);
 
-  const mkMat = (r, g, b, rough = 0.35, metal = 0.25, em = null) => {
-    const m = new pc.StandardMaterial();
-    m.diffuse.set(r, g, b);
-    m.gloss = 1 - rough;
-    m.metalness = metal;
-    m.useMetalness = true;
-    if (em) m.emissive.set(em[0], em[1], em[2]);
-    m.update();
-    return m;
+  const avatar = {
+    root,
+    bodyRoot,
+    modelRoot: null,
+    armL: null,
+    armR: null,
+    loaded: false,
+    forcedFlapDeg: null,
   };
 
-  const matCarbon = mkMat(0.11, 0.12, 0.14, 0.40, 0.35);
-  const matDuct = mkMat(0.10, 0.80, 0.68, 0.32, 0.15, [0.04, 0.22, 0.19]);
-  const matLens = mkMat(0.04, 0.06, 0.12, 0.05, 0.6);
-  const matEye = mkMat(0.35, 0.95, 1.0, 0.1, 0.0, [0.45, 0.95, 1.0]);
-  const matHeadlight = mkMat(1.0, 0.96, 0.85, 0.1, 0.0, [1.0, 0.92, 0.72]);
-  const matProp = mkMat(0.82, 0.92, 0.98, 0.2, 0.1, [0.16, 0.24, 0.28]);
-  matProp.opacity = 0.58;
-  matProp.blendType = pc.BLEND_NORMAL;
-  matProp.update();
-  const matTail = mkMat(1.0, 0.24, 0.22, 0.1, 0.0, [0.95, 0.18, 0.14]);
+  const url = './assets/flying_benson.glb?v=live26';
+  const asset = new pc.Asset('flying-benson-glb', 'container', { url });
+  asset.on('load', () => {
+    try {
+      const ent = asset.resource.instantiateRenderEntity();
+      ent.name = 'flying-benson-model';
+      bodyRoot.addChild(ent);
 
-  const addPart = (name, type, pos, scale, mat, parent = bodyRoot) => {
-    const e = new pc.Entity(name);
-    e.addComponent('render', { type, material: mat, layers: [droneLayerId], castShadows: false, receiveShadows: false });
-    e.setLocalPosition(pos[0], pos[1], pos[2]);
-    e.setLocalScale(scale[0], scale[1], scale[2]);
-    parent.addChild(e);
-    return e;
-  };
+      const seenMats = new Set();
+      for (const rc of ent.findComponents('render')) {
+        rc.layers = [droneLayerId];
+        rc.castShadows = false;
+        rc.receiveShadows = false;
+        for (const mi of rc.meshInstances || []) {
+          const m = mi.material;
+          if (!m || seenMats.has(m)) continue;
+          seenMats.add(m);
+          m.cull = pc.CULLFACE_NONE;
+          m.metalness = 0.02;
+          m.gloss = m.glossInvert ? 0.84 : 0.16;
+          // Textured gentle self-lit legibility floor so black jeans stay crisp & face stays clear in dim mirrors
+          if (m.diffuseMap) {
+            m.emissiveMap = m.diffuseMap;
+            m.emissive.set(0.18, 0.18, 0.18);
+          }
+          m.update();
+        }
+      }
 
-  addPart('drone-core', 'box', [0, 0, 0], [0.095, 0.032, 0.110], matCarbon);
-  addPart('drone-lipo', 'box', [0, 0.024, 0.008], [0.064, 0.022, 0.078], matCarbon);
-  const camLens = addPart('drone-lens', 'cylinder', [0, 0.004, -0.058], [0.028, 0.020, 0.028], matLens);
-  camLens.setLocalEulerAngles(90, 0, 0);
-  addPart('drone-eye-L', 'sphere', [-0.026, 0.006, -0.056], [0.012, 0.012, 0.010], matEye);
-  addPart('drone-eye-R', 'sphere', [0.026, 0.006, -0.056], [0.012, 0.012, 0.010], matEye);
-  addPart('drone-hl', 'box', [0, -0.012, -0.055], [0.044, 0.007, 0.006], matHeadlight);
-  addPart('drone-tail', 'box', [0, 0.004, 0.056], [0.036, 0.008, 0.006], matTail);
-
-  const rotors = [];
-  const corners = [
-    [-0.068, 0.008, -0.064],
-    [0.068, 0.008, -0.064],
-    [-0.068, 0.008, 0.064],
-    [0.068, 0.008, 0.064],
-  ];
-  corners.forEach(([cx, cy, cz], idx) => {
-    const arm = addPart(`drone-arm-${idx}`, 'box', [cx * 0.52, -0.004, cz * 0.52], [0.016, 0.008, 0.085], matCarbon);
-    arm.setLocalEulerAngles(0, idx === 0 || idx === 3 ? -45 : 45, 0);
-    const duct = new pc.Entity(`drone-duct-${idx}`);
-    duct.setLocalPosition(cx, cy, cz);
-    bodyRoot.addChild(duct);
-    const rDuct = 0.046;
-    for (let k = 0; k < 10; k++) {
-      const a = (k / 10) * Math.PI * 2;
-      const seg = addPart(`dseg-${idx}-${k}`, 'box', [Math.cos(a) * rDuct, 0, Math.sin(a) * rDuct], [0.007, 0.022, 0.030], matDuct, duct);
-      seg.setLocalEulerAngles(0, (-a * 180) / Math.PI, 0);
+      avatar.modelRoot = ent;
+      avatar.armL = ent.findByName('benson_arm_L');
+      avatar.armR = ent.findByName('benson_arm_R');
+      avatar.loaded = true;
+    } catch (err) {
+      console.warn('[live_world] Failed to instantiate flying_benson.glb:', err);
     }
-    addPart(`drone-hub-${idx}`, 'cylinder', [cx, cy - 0.002, cz], [0.016, 0.016, 0.016], matCarbon);
-    const rotor = new pc.Entity(`drone-rotor-${idx}`);
-    rotor.setLocalPosition(cx, cy + 0.004, cz);
-    bodyRoot.addChild(rotor);
-    addPart(`drone-b1-${idx}`, 'box', [0, 0, 0], [0.076, 0.0025, 0.010], matProp, rotor);
-    addPart(`drone-b2-${idx}`, 'box', [0, 0, 0], [0.010, 0.0025, 0.076], matProp, rotor);
-    rotors.push(rotor);
   });
+  asset.on('error', (err) => {
+    console.warn('[live_world] Failed to load flying_benson.glb:', err);
+  });
+  app.assets.add(asset);
+  app.assets.load(asset);
 
   app.root.addChild(root);
-  return { root, bodyRoot, rotors };
+  return avatar;
 }
 
 // =============================================================================
@@ -4156,7 +4143,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     }
   }
 
-  const drone = buildCinewhoopDroneEntity(app, droneLayer.id);
+  const drone = buildFlyingBensonEntity(app, droneLayer.id);
+  window.__miniBenson = drone;
   const bensonSite = createBensonSiteRenderer();
   const sound = createSpatialSoundscape(collisionGrid);
 
@@ -4841,7 +4829,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   }
 
   let totalTime = 0;
-  let rotorSpin = 0;
+  let flapPhase = 0;
   const tmpDiff = new pc.Vec3();
   const tmpRef = new pc.Vec3();
   const tmpToM = new pc.Vec3();
@@ -5189,21 +5177,38 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     sidewalkWalkers.update(safeDt, totalTime, effNight, effDusk);
     windowVideos.update(effNight, effDusk, perfNow);
 
-    // K) Hovering mini cinewhoop FPV drone pose
+    // K) Tiny flying flapping mini-Benson avatar (visible in all real planar mirrors!)
     drone.root.enabled = true;
-    const bobY = Math.sin(totalTime * 3.4) * 0.0065;
-    drone.root.setPosition(camPos.x, camPos.y + bobY, camPos.z);
     const forward = cameraEntity.forward;
     const right = cameraEntity.right;
     const fwdSpeed = state.vel.dot(forward);
     const sideSpeed = state.vel.dot(right);
-    const pitchTilt = Math.max(-18, Math.min(18, -fwdSpeed * 5.5 + state.pitch * 0.35));
-    const rollTilt = Math.max(-18, Math.min(18, -sideSpeed * 6.5 + state.roll * 1.8));
+    const climbSpeed = Math.max(0, state.vel.y || 0);
+    const horizSpeed = Math.hypot(fwdSpeed, sideSpeed);
+    const effort = Math.min(1.0, horizSpeed * 0.42 + climbSpeed * 0.85);
+
+    // Smooth bird/plane wingbeat: relaxed ~2.3 Hz hover flap -> energetic ~4.2 Hz cruise/climb flap
+    const flapRadPerSec = 14.4 + effort * 11.8;
+    flapPhase = (flapPhase + flapRadPerSec * safeDt) % (Math.PI * 2);
+
+    // Subtle lift bob peaking right after each downstroke
+    const bobY = Math.sin(flapPhase - 1.15) * (0.0085 + effort * 0.005);
+    drone.root.setPosition(camPos.x, camPos.y + bobY, camPos.z);
+
+    // Natural pitch/bank into turns like a tiny human airplane
+    const pitchTilt = Math.max(-20, Math.min(20, -fwdSpeed * 5.2 + state.pitch * 0.35 + Math.cos(flapPhase) * 2.2));
+    const rollTilt = Math.max(-24, Math.min(24, -sideSpeed * 7.5 + state.roll * 2.2));
     drone.root.setEulerAngles(0, state.yaw, 0);
     drone.bodyRoot.setLocalEulerAngles(pitchTilt, 0, rollTilt);
-    rotorSpin = (rotorSpin + 1680.0 * safeDt) % 360.0;
-    for (let i = 0; i < drone.rotors.length; i++) {
-      drone.rotors[i].setLocalEulerAngles(0, i % 2 === 0 ? rotorSpin : -rotorSpin, 0);
+
+    if (drone.armL || drone.armR) {
+      // Slightly brisker downstroke & graceful upstroke (+flapDeg = wings UP, -flapDeg = wings DOWN)
+      const wave = Math.sin(flapPhase) + 0.16 * Math.sin(2.0 * flapPhase);
+      const ampDeg = 27.0 + effort * 12.0;
+      const flapDeg = drone.forcedFlapDeg !== null ? drone.forcedFlapDeg : (wave * ampDeg + 4.0);
+      const sweepDeg = Math.cos(flapPhase) * (4.5 + effort * 3.0);
+      if (drone.armL) drone.armL.setLocalEulerAngles(0, -sweepDeg, -flapDeg);
+      if (drone.armR) drone.armR.setLocalEulerAngles(0, sweepDeg, flapDeg);
     }
 
     // L) Real planar mirrors — update ALL unoccluded visible mirrors smoothly every frame (no angle freezing or snapping!)
