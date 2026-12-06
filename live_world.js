@@ -2295,17 +2295,20 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         }
         const exts = [Math.max(0.04, maxs[0] - mins[0]), Math.max(0.04, maxs[1] - mins[1]), Math.max(0.04, maxs[2] - mins[2])];
 
-        // 12 cage particles: ix in {0, 1, 2} (Left, Mid-hinge, Right), iy in {0, 1}, iz in {0, 1}
-        // Index = ix * 4 + iy * 2 + iz
+        // 24-particle plush soft-body cage: NX=4 (3 bendable width segments) x NY=3 (2 bendable height segments) x NZ=2 (compressible thickness)!
+        // Index = (ix * 3 + iy) * 2 + iz  (0..23)
+        const NX = 4, NY = 3, NZ = 2;
+        const idx = (ix, iy, iz) => (ix * NY + iy) * NZ + iz;
         const pCur = [];
         const pPrev = [];
         const pRest = [];
-        for (let ix = 0; ix < 3; ix++) {
-          const fx = ix * 0.5;
-          for (let iy = 0; iy < 2; iy++) {
-            for (let iz = 0; iz < 2; iz++) {
+        for (let ix = 0; ix < NX; ix++) {
+          const fx = ix / (NX - 1);
+          for (let iy = 0; iy < NY; iy++) {
+            const fy = iy / (NY - 1);
+            for (let iz = 0; iz < NZ; iz++) {
               const s0 = mins[0] + fx * exts[0];
-              const s1 = mins[1] + iy * exts[1];
+              const s1 = mins[1] + fy * exts[1];
               const s2 = mins[2] + iz * exts[2];
               const px = mean[0] + s0 * axes[0][0] + s1 * axes[1][0] + s2 * axes[2][0];
               const py = mean[1] + s0 * axes[0][1] + s1 * axes[1][1] + s2 * axes[2][1];
@@ -2317,62 +2320,58 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           }
         }
 
-        // Precompute piecewise-trilinear skinning weights (left half tx in [0..0.5], right half [0.5..1])
-        const skin = new Float32Array(vCount * 4); // [halfIdx (0 or 1), u, v, w]
+        // Precompute piecewise-trilinear skinning weights across the 3x2x1 cell grid (buttery curved bending!)
+        const skin = new Float32Array(vCount * 5); // [cx, cy, u, v, w]
         for (let vi = 0; vi < vCount; vi++) {
           const uAll = Math.max(0, Math.min(1, (proj[vi * 3] - mins[0]) / exts[0]));
-          const v = Math.max(0, Math.min(1, (proj[vi * 3 + 1] - mins[1]) / exts[1]));
+          const vAll = Math.max(0, Math.min(1, (proj[vi * 3 + 1] - mins[1]) / exts[1]));
           const w = Math.max(0, Math.min(1, (proj[vi * 3 + 2] - mins[2]) / exts[2]));
-          const half = uAll <= 0.5 ? 0 : 1;
-          const u = half === 0 ? uAll * 2.0 : (uAll - 0.5) * 2.0;
-          skin[vi * 4] = half;
-          skin[vi * 4 + 1] = u;
-          skin[vi * 4 + 2] = v;
-          skin[vi * 4 + 3] = w;
+          const cx = Math.min(NX - 2, Math.floor(uAll * (NX - 1)));
+          const cy = Math.min(NY - 2, Math.floor(vAll * (NY - 1)));
+          const u = uAll * (NX - 1) - cx;
+          const v = vAll * (NY - 1) - cy;
+          skin[vi * 5]     = cx;
+          skin[vi * 5 + 1] = cy;
+          skin[vi * 5 + 2] = u;
+          skin[vi * 5 + 3] = v;
+          skin[vi * 5 + 4] = w;
         }
 
-        // Build soft-body distance constraints (structural + shear + internal volume + floppy middle hinge!)
+        // Truly SOFT down-pillow constraints: compliant cloth skin, squishy compressible thickness, ultra-floppy drape!
         const constraints = [];
-        const addC = (a, b, stiff) => {
+        const addC = (a, b, stiff, minFrac = 0.0) => {
           const pa = pRest[a], pb = pRest[b];
           const len = Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
-          constraints.push({ a, b, len, stiff });
+          constraints.push({ a, b, len, stiff, minLen: len * minFrac });
         };
-        const idx = (ix, iy, iz) => ix * 4 + iy * 2 + iz;
-        for (let h = 0; h < 2; h++) {
-          // 12 structural edges of each half-cube
-          for (let iy = 0; iy < 2; iy++) {
-            for (let iz = 0; iz < 2; iz++) addC(idx(h, iy, iz), idx(h + 1, iy, iz), 0.88);
+        for (let ix = 0; ix < NX; ix++) {
+          for (let iy = 0; iy < NY; iy++) {
+            // Soft compressible thickness spring (squishes down to ~45% thickness on landing/pinch, then puffs back!)
+            addC(idx(ix, iy, 0), idx(ix, iy, 1), 0.16, 0.44);
+            for (let iz = 0; iz < NZ; iz++) {
+              // In-plane cloth skin edges (flexible fabric — keeps pillow silhouette without feeling like a brick)
+              if (ix + 1 < NX) addC(idx(ix, iy, iz), idx(ix + 1, iy, iz), 0.56);
+              if (iy + 1 < NY) addC(idx(ix, iy, iz), idx(ix, iy + 1, iz), 0.56);
+              // Gentle in-plane fabric shear diagonals
+              if (ix + 1 < NX && iy + 1 < NY) {
+                addC(idx(ix, iy, iz), idx(ix + 1, iy + 1, iz), 0.16);
+                addC(idx(ix + 1, iy, iz), idx(ix, iy + 1, iz), 0.16);
+              }
+              // Ultra-soft bending springs across 2 cells (lets pillow fold, sag & drape naturally under gravity!)
+              if (ix + 2 < NX) addC(idx(ix, iy, iz), idx(ix + 2, iy, iz), 0.045);
+              if (iy + 2 < NY) addC(idx(ix, iy, iz), idx(ix, iy + 2, iz), 0.045);
+            }
+            // Soft cross-thickness cushion shear (prevents total flat pancake collapse while staying super plush!)
+            if (ix + 1 < NX) {
+              addC(idx(ix, iy, 0), idx(ix + 1, iy, 1), 0.11);
+              addC(idx(ix, iy, 1), idx(ix + 1, iy, 0), 0.11);
+            }
+            if (iy + 1 < NY) {
+              addC(idx(ix, iy, 0), idx(ix, iy + 1, 1), 0.11);
+              addC(idx(ix, iy, 1), idx(ix, iy + 1, 0), 0.11);
+            }
           }
-          for (let ix = h; ix <= h + 1; ix++) {
-            if (h === 1 && ix === 1) continue; // avoid duplicating shared mid-plane
-            for (let iz = 0; iz < 2; iz++) addC(idx(ix, 0, iz), idx(ix, 1, iz), 0.88);
-            for (let iy = 0; iy < 2; iy++) addC(idx(ix, iy, 0), idx(ix, iy, 1), 0.90);
-            // Cross-thickness shear on plane
-            addC(idx(ix, 0, 0), idx(ix, 1, 1), 0.65);
-            addC(idx(ix, 0, 1), idx(ix, 1, 0), 0.65);
-          }
-          // Face diagonals across width
-          for (let iz = 0; iz < 2; iz++) {
-            addC(idx(h, 0, iz), idx(h + 1, 1, iz), 0.52);
-            addC(idx(h, 1, iz), idx(h + 1, 0, iz), 0.52);
-          }
-          for (let iy = 0; iy < 2; iy++) {
-            addC(idx(h, iy, 0), idx(h + 1, iy, 1), 0.62);
-            addC(idx(h, iy, 1), idx(h + 1, iy, 0), 0.62);
-          }
-          // Internal 3D space diagonals (volume preservation -> plush squish, never collapses!)
-          addC(idx(h, 0, 0), idx(h + 1, 1, 1), 0.68);
-          addC(idx(h, 0, 1), idx(h + 1, 1, 0), 0.68);
-          addC(idx(h, 1, 0), idx(h + 1, 0, 1), 0.68);
-          addC(idx(h, 1, 1), idx(h + 1, 0, 0), 0.68);
         }
-        // Soft floppy bend springs across the middle hinge (Left <-> Right) -> authentic ragdoll fold & drape!
-        for (let iy = 0; iy < 2; iy++) {
-          for (let iz = 0; iz < 2; iz++) addC(idx(0, iy, iz), idx(2, iy, iz), 0.24);
-        }
-        addC(idx(0, 0, 0), idx(2, 1, 1), 0.16);
-        addC(idx(0, 1, 0), idx(2, 0, 1), 0.16);
 
         const isXp = (ent.name || '').includes('xp_pillow');
         pillows.push({
@@ -2391,6 +2390,8 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           pCur,
           pPrev,
           pRest,
+          nP: NX * NY * NZ,
+          NX, NY, NZ,
           constraints,
           spawnAabb: [aMinU, aMinY, aMinW, aMaxU, aMaxY, aMaxW],
           curMin: [aMinU, aMinY, aMinW],
@@ -2401,7 +2402,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           moved: false,
           stillTime: 0,
           lastFoleyMs: 0,
-          halfThick: Math.max(0.028, exts[2] * 0.28),
+          halfThick: Math.max(0.020, exts[2] * 0.22),
         });
       }
     }
@@ -2546,26 +2547,32 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
     const sk = pil.skin;
     const cur = pil.curPos;
     const vCount = pil.vCount;
+    const nP = pil.nP;
+    const NY = pil.NY, NZ = pil.NZ;
     const tmpW = new pc.Vec3();
     const tmpM = new pc.Vec3();
 
-    // Pre-convert the 12 cage points from apartment local space -> mesh local space once per frame!
-    const cm = new Array(12);
-    for (let k = 0; k < 12; k++) {
+    // Pre-convert all 24 cage points from apartment local space -> mesh local space once per frame!
+    const cm = new Array(nP);
+    for (let k = 0; k < nP; k++) {
       l2w(p[k][0], p[k][1], p[k][2], tmpW);
       pil.invWorldMat.transformPoint(tmpW, tmpM);
       cm[k] = [tmpM.x, tmpM.y, tmpM.z];
     }
 
     for (let vi = 0; vi < vCount; vi++) {
-      const h = sk[vi * 4] | 0;
-      const u = sk[vi * 4 + 1];
-      const v = sk[vi * 4 + 2];
-      const w = sk[vi * 4 + 3];
+      const cx = sk[vi * 5] | 0;
+      const cy = sk[vi * 5 + 1] | 0;
+      const u = sk[vi * 5 + 2];
+      const v = sk[vi * 5 + 3];
+      const w = sk[vi * 5 + 4];
       const iu = 1 - u, iv = 1 - v, iw = 1 - w;
-      const o = h * 4;
-      const c000 = cm[o],     c001 = cm[o + 1], c010 = cm[o + 2], c011 = cm[o + 3];
-      const c100 = cm[o + 4], c101 = cm[o + 5], c110 = cm[o + 6], c111 = cm[o + 7];
+      const o00 = (cx * NY + cy) * NZ;
+      const o01 = (cx * NY + (cy + 1)) * NZ;
+      const o10 = ((cx + 1) * NY + cy) * NZ;
+      const o11 = ((cx + 1) * NY + (cy + 1)) * NZ;
+      const c000 = cm[o00], c001 = cm[o00 + 1], c010 = cm[o01], c011 = cm[o01 + 1];
+      const c100 = cm[o10], c101 = cm[o10 + 1], c110 = cm[o11], c111 = cm[o11 + 1];
       const w000 = iu * iv * iw, w001 = iu * iv * w, w010 = iu * v * iw, w011 = iu * v * w;
       const w100 = u * iv * iw,  w101 = u * iv * w,  w110 = u * v * iw,  w111 = u * v * w;
       cur[vi * 3]     = c000[0] * w000 + c001[0] * w001 + c010[0] * w010 + c011[0] * w011 + c100[0] * w100 + c101[0] * w101 + c110[0] * w110 + c111[0] * w111;
@@ -2585,7 +2592,8 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
     let mnU = Infinity, mnY = Infinity, mnW = Infinity;
     let mxU = -Infinity, mxY = -Infinity, mxW = -Infinity;
     let su = 0, sy = 0, sw = 0;
-    for (let k = 0; k < 12; k++) {
+    const nP = pil.nP;
+    for (let k = 0; k < nP; k++) {
       const pk = pil.pCur[k];
       if (pk[0] < mnU) mnU = pk[0]; if (pk[0] > mxU) mxU = pk[0];
       if (pk[1] < mnY) mnY = pk[1]; if (pk[1] > mxY) mxY = pk[1];
@@ -2594,7 +2602,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
     }
     pil.curMin[0] = mnU; pil.curMin[1] = mnY; pil.curMin[2] = mnW;
     pil.curMax[0] = mxU; pil.curMax[1] = mxY; pil.curMax[2] = mxW;
-    pil.centerL[0] = su / 12; pil.centerL[1] = sy / 12; pil.centerL[2] = sw / 12;
+    pil.centerL[0] = su / nP; pil.centerL[1] = sy / nP; pil.centerL[2] = sw / nP;
     l2w(pil.centerL[0], pil.centerL[1], pil.centerL[2], pil.centerW);
   }
 
@@ -2687,19 +2695,21 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
     pil.moved = true;
     pil.stillTime = 0;
 
-    // Soft Gaussian-weighted grip across the 5 closest particles (fluid, plush hold — ZERO rigid snapping!)
+    // Pinch ONLY the front & back particle at the exact grabbed spot (2 particles!) so the other 22 particles droop & flop limply like a real down pillow!
     const dists = pil.pCur.map((pk, idx) => ({
       idx,
       d: Math.hypot(pk[0] - hit.hitL[0], pk[1] - hit.hitL[1], pk[2] - hit.hitL[2]),
     }));
     dists.sort((a, b) => a.d - b.d);
-    const pins = dists.slice(0, 5).map((item, rank) => {
-      const pk = pil.pCur[item.idx];
-      const w = Math.exp(-(item.d * item.d) / (0.24 * 0.24)) * (rank === 0 ? 1.0 : 0.72);
+    const primaryIdx = dists[0].idx;
+    const pairIdx = primaryIdx ^ 1; // matching opposite face particle across pillow thickness!
+    const pins = [primaryIdx, pairIdx].map((pIdx) => {
+      const pk = pil.pCur[pIdx];
+      // Pinch front & back closer together (0.45x offset) so your grip visibly squishes the held corner!
       return {
-        idx: item.idx,
-        w,
-        off: [pk[0] - hit.hitL[0], pk[1] - hit.hitL[1], pk[2] - hit.hitL[2]],
+        idx: pIdx,
+        w: 1.0,
+        off: [(pk[0] - hit.hitL[0]) * 0.45, (pk[1] - hit.hitL[1]) * 0.45, (pk[2] - hit.hitL[2]) * 0.45],
       };
     });
 
@@ -2756,14 +2766,14 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       tvx *= sc; tvy *= sc; tvz *= sc;
     }
     const subDt = 1 / 240;
-    for (let k = 0; k < 12; k++) {
+    for (let k = 0; k < pil.nP; k++) {
       const p = pil.pCur[k], prev = pil.pPrev[k];
       const curVx = Math.max(-4.5, Math.min(4.5, (p[0] - prev[0]) / subDt));
       const curVy = Math.max(-4.5, Math.min(4.5, (p[1] - prev[1]) / subDt));
       const curVz = Math.max(-4.5, Math.min(4.5, (p[2] - prev[2]) / subDt));
-      prev[0] = p[0] - (curVx * 0.40 + tvx * 0.60) * subDt;
-      prev[1] = p[1] - (curVy * 0.40 + tvy * 0.60) * subDt;
-      prev[2] = p[2] - (curVz * 0.40 + tvz * 0.60) * subDt;
+      prev[0] = p[0] - (curVx * 0.45 + tvx * 0.55) * subDt;
+      prev[1] = p[1] - (curVy * 0.45 + tvy * 0.55) * subDt;
+      prev[2] = p[2] - (curVz * 0.45 + tvz * 0.55) * subDt;
     }
     pil.awake = true;
     pil.stillTime = 0;
@@ -2791,7 +2801,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
   function resetAll() {
     grab = null;
     for (const pil of pillows) {
-      for (let k = 0; k < 12; k++) {
+      for (let k = 0; k < pil.nP; k++) {
         pil.pCur[k][0] = pil.pPrev[k][0] = pil.pRest[k][0];
         pil.pCur[k][1] = pil.pPrev[k][1] = pil.pRest[k][1];
         pil.pCur[k][2] = pil.pPrev[k][2] = pil.pRest[k][2];
@@ -2822,7 +2832,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         w2l(txW, tyW, tzW, grab.targetL);
         clampTargetOutsideSolids(grab.targetL);
       }
-      const alpha = Math.min(1, safeDt * 12.0);
+      const alpha = Math.min(1, safeDt * 11.0);
       grab.smoothL[0] += (grab.targetL[0] - grab.smoothL[0]) * alpha;
       grab.smoothL[1] += (grab.targetL[1] - grab.smoothL[1]) * alpha;
       grab.smoothL[2] += (grab.targetL[2] - grab.smoothL[2]) * alpha;
@@ -2841,16 +2851,16 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
 
     const subSteps = 4;
     const subDt = safeDt / subSteps;
-    const gravY = -9.2 * subDt * subDt;
-    const maxStep = 0.026; // Hard per-substep displacement cap — mathematically prevents explosions!
+    const gravY = -9.4 * subDt * subDt;
+    const maxStep = 0.024;
 
     for (let s = 0; s < subSteps; s++) {
-      // 1) Damped Verlet integration + soft fluid spring grip
+      // 1) Damped Verlet integration + soft corner-pinch spring grip
       for (const pil of pillows) {
         if (!pil.awake) continue;
         const isHeld = grab && grab.pil === pil;
-        const damp = isHeld ? 0.962 : 0.988;
-        for (let k = 0; k < 12; k++) {
+        const damp = isHeld ? 0.968 : 0.985;
+        for (let k = 0; k < pil.nP; k++) {
           const p = pil.pCur[k], prev = pil.pPrev[k];
           let vx = (p[0] - prev[0]) * damp;
           let vy = (p[1] - prev[1]) * damp;
@@ -2871,12 +2881,12 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
             const tx = grab.smoothL[0] + pin.off[0];
             const ty = grab.smoothL[1] + pin.off[1];
             const tz = grab.smoothL[2] + pin.off[2];
-            let dx = (tx - p[0]) * 0.14 * pin.w;
-            let dy = (ty - p[1]) * 0.14 * pin.w;
-            let dz = (tz - p[2]) * 0.14 * pin.w;
+            let dx = (tx - p[0]) * 0.22;
+            let dy = (ty - p[1]) * 0.22;
+            let dz = (tz - p[2]) * 0.22;
             const dl = Math.hypot(dx, dy, dz);
-            if (dl > 0.016) {
-              const sc = 0.016 / dl;
+            if (dl > 0.018) {
+              const sc = 0.018 / dl;
               dx *= sc; dy *= sc; dz *= sc;
             }
             p[0] += dx;
@@ -2886,8 +2896,8 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         }
       }
 
-      // 2) Position-Based Distance Constraints (4 gentle iterations for plush floppy softness)
-      for (let it = 0; it < 4; it++) {
+      // 2) Compliant Soft-Body Constraints (ONLY 2 iterations per substep so pillows stay truly plush, squishy & floppy!)
+      for (let it = 0; it < 2; it++) {
         for (const pil of pillows) {
           if (!pil.awake) continue;
           const cs = pil.constraints;
@@ -2898,7 +2908,10 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
             const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
             const d = Math.hypot(dx, dy, dz);
             if (d < 1e-6) continue;
-            const corr = ((d - c.len) / d) * 0.45 * c.stiff;
+            // For compressible thickness springs (minLen > 0), allow soft squishing when compressed, firmer resistance past minLen!
+            const stiff = (c.minLen > 0 && d < c.minLen) ? 0.55 : c.stiff;
+            const targetLen = (c.minLen > 0 && d < c.minLen) ? c.minLen : c.len;
+            const corr = ((d - targetLen) / d) * 0.42 * stiff;
             const cx = dx * corr, cy = dy * corr, cz = dz * corr;
             pa[0] += cx; pa[1] += cy; pa[2] += cz;
             pb[0] -= cx; pb[1] -= cy; pb[2] -= cz;
@@ -2906,11 +2919,11 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         }
       }
 
-      // 3) Apartment collisions + ultra-gentle pillow-to-pillow soft stacking (ZERO explosions!)
+      // 3) Apartment collisions + ultra-gentle pillow-to-pillow soft stacking
       for (const pil of pillows) {
         if (!pil.awake) continue;
         let maxImp = 0;
-        for (let k = 0; k < 12; k++) {
+        for (let k = 0; k < pil.nP; k++) {
           const res = collideParticle(pil.pCur[k], pil.pPrev[k], pil.halfThick);
           if (res.impactSpeed > maxImp) maxImp = res.impactSpeed;
         }
@@ -2924,18 +2937,18 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         for (let j = i + 1; j < pillows.length; j++) {
           const b = pillows[j];
           if (!a.awake && !b.awake) continue;
-          const minDist = 0.068;
+          const minDist = 0.056;
           const minD2 = minDist * minDist;
-          for (let ka = 0; ka < 12; ka++) {
+          for (let ka = 0; ka < a.nP; ka++) {
             const pa = a.pCur[ka];
-            for (let kb = 0; kb < 12; kb++) {
+            for (let kb = 0; kb < b.nP; kb++) {
               const pb = b.pCur[kb];
               const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
               const d2 = dx * dx + dy * dy + dz * dz;
               if (d2 > 1e-8 && d2 < minD2) {
                 const d = Math.sqrt(d2);
                 const pen = minDist - d;
-                const push = Math.min(0.008, pen * 0.16) / d;
+                const push = Math.min(0.007, pen * 0.14) / d;
                 if (a.awake && b.awake) {
                   pa[0] -= dx * push; pa[1] -= dy * push; pa[2] -= dz * push;
                   pb[0] += dx * push; pb[1] += dy * push; pb[2] += dz * push;
@@ -2967,7 +2980,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
 
       if (!grab || grab.pil !== pil) {
         let maxSpd = 0;
-        for (let k = 0; k < 12; k++) {
+        for (let k = 0; k < pil.nP; k++) {
           const p = pil.pCur[k], prev = pil.pPrev[k];
           const sp = Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) / subDt;
           if (sp > maxSpd) maxSpd = sp;
@@ -3229,6 +3242,330 @@ function createSoccerBallSystem(rootEntity, cameraEntity, collisionGrid, sound) 
 }
 
 // =============================================================================
+// 6e. FIRST-FLOOR BROOKLYN SIDEWALK PEDESTRIANS WALKING THEIR DOGS
+// =============================================================================
+function createSidewalkWalkers(app, collisionGrid) {
+  const root = new pc.Entity('ext-sidewalk-walkers');
+  const Rl2w = collisionGrid && collisionGrid.R_l2w;
+  if (Rl2w) {
+    const yawDeg = Math.atan2(Rl2w[0][2], Rl2w[0][0]) * (180 / Math.PI);
+    root.setLocalEulerAngles(0, yawDeg, 0);
+  }
+  app.root.addChild(root);
+
+  const trackedMats = [];
+  function makeMat(rgb, gloss = 0.25, metalness = 0.0) {
+    const m = new pc.StandardMaterial();
+    m.diffuse.set(rgb[0], rgb[1], rgb[2]);
+    m.gloss = gloss;
+    m.metalness = metalness;
+    m.emissive.set(rgb[0] * 0.24, rgb[1] * 0.24, rgb[2] * 0.24);
+    m.update();
+    trackedMats.push({ mat: m, base: rgb });
+    return m;
+  }
+
+  function addPart(parent, type, pos, scale, mat, rot = null) {
+    const e = new pc.Entity();
+    e.addComponent('render', { type, material: mat });
+    if (e.render.meshInstances) {
+      for (const mi of e.render.meshInstances) {
+        mi.material = mat;
+        mi.cull = false;
+      }
+    }
+    e.setLocalPosition(pos[0], pos[1], pos[2]);
+    e.setLocalScale(scale[0], scale[1], scale[2]);
+    if (rot) e.setLocalEulerAngles(rot[0], rot[1], rot[2]);
+    parent.addChild(e);
+    return e;
+  }
+
+  function buildPerson(cfg) {
+    const pRoot = new pc.Entity('walker-person');
+    const mSkin = makeMat(cfg.skin, 0.22);
+    const mHair = makeMat(cfg.hair, 0.25);
+    const mCoat = makeMat(cfg.coat, 0.18);
+    const mPants = makeMat(cfg.pants, 0.16);
+    const mShoe = makeMat(cfg.shoe, 0.32);
+    const mBag = makeMat(cfg.bag, 0.28);
+
+    // Torso / Brooklyn coat (hips to shoulders: y = 0.80..1.42)
+    addPart(pRoot, 'box', [0, 1.11, 0], [0.36, 0.56, 0.21], mCoat);
+    addPart(pRoot, 'cylinder', [0, 0.86, 0], [0.34, 0.18, 0.20], mCoat); // coat hem
+    // Neck + head + hair/beanie (total height ~1.72m)
+    addPart(pRoot, 'cylinder', [0, 1.43, 0], [0.09, 0.09, 0.09], mSkin);
+    addPart(pRoot, 'sphere', [0, 1.56, 0.01], [0.21, 0.24, 0.22], mSkin);
+    addPart(pRoot, 'sphere', [0, 1.63, -0.02], [0.23, 0.16, 0.23], mHair);
+    if (cfg.beanie) {
+      addPart(pRoot, 'sphere', [0, 1.70, -0.01], [0.10, 0.08, 0.10], mHair);
+    }
+    // Crossbody tote / messenger bag on left hip
+    addPart(pRoot, 'box', [-0.21, 0.88, -0.02], [0.09, 0.26, 0.24], mBag);
+
+    // Articulated legs (pivoted at hip y = 0.80)
+    const makeLeg = (sx) => {
+      const hip = new pc.Entity();
+      hip.setLocalPosition(sx * 0.10, 0.80, 0);
+      addPart(hip, 'cylinder', [0, -0.37, 0], [0.125, 0.74, 0.13], mPants);
+      addPart(hip, 'box', [0, -0.76, 0.045], [0.11, 0.08, 0.22], mShoe);
+      pRoot.addChild(hip);
+      return hip;
+    };
+    const legL = makeLeg(-1);
+    const legR = makeLeg(+1);
+
+    // Articulated arms (pivoted at shoulder y = 1.35)
+    const armL = new pc.Entity();
+    armL.setLocalPosition(-0.23, 1.35, 0);
+    addPart(armL, 'cylinder', [0, -0.27, 0], [0.095, 0.54, 0.095], mCoat);
+    addPart(armL, 'sphere', [0, -0.56, 0], [0.075, 0.08, 0.075], mSkin);
+    pRoot.addChild(armL);
+
+    // Right arm holds the dog leash slightly forward!
+    const armR = new pc.Entity();
+    armR.setLocalPosition(+0.23, 1.35, 0);
+    addPart(armR, 'cylinder', [0, -0.25, 0.06], [0.095, 0.52, 0.095], mCoat, [14, 0, 0]);
+    const handR = addPart(armR, 'sphere', [0, -0.51, 0.13], [0.075, 0.08, 0.075], mSkin);
+    pRoot.addChild(armR);
+
+    return { root: pRoot, legL, legR, armL, armR, handR };
+  }
+
+  function buildDog(cfg) {
+    const dRoot = new pc.Entity('walker-dog');
+    const mFur = makeMat(cfg.fur, 0.16);
+    const mBelly = makeMat(cfg.belly || cfg.fur, 0.16);
+    const mEar = makeMat(cfg.ear || cfg.fur, 0.16);
+    const mNose = makeMat([0.08, 0.07, 0.07], 0.45);
+    const mCollar = makeMat(cfg.collar, 0.35);
+
+    const legH = cfg.legH;
+    const bodyY = legH + cfg.bodyH * 0.42;
+    const bodyL = cfg.bodyL;
+    const bodyW = cfg.bodyW;
+
+    // Torso + lighter chest/belly
+    addPart(dRoot, 'box', [0, bodyY, 0], [bodyW, cfg.bodyH, bodyL], mFur);
+    addPart(dRoot, 'box', [0, bodyY - cfg.bodyH * 0.28, bodyL * 0.08], [bodyW * 0.86, cfg.bodyH * 0.42, bodyL * 0.78], mBelly);
+    // Collar around neck
+    const neckZ = bodyL * 0.44;
+    const neckY = bodyY + cfg.bodyH * 0.25;
+    addPart(dRoot, 'cylinder', [0, neckY, neckZ], [bodyW * 0.66, 0.045, bodyW * 0.66], mCollar, [28, 0, 0]);
+
+    // Articulated head pivot (nods/sniffs!)
+    const headPiv = new pc.Entity();
+    headPiv.setLocalPosition(0, neckY + 0.04, neckZ + 0.04);
+    const hs = cfg.headS;
+    addPart(headPiv, 'sphere', [0, hs * 0.32, hs * 0.22], [hs, hs * 0.92, hs * 1.05], mFur);
+    // Snout + dark wet nose
+    addPart(headPiv, 'box', [0, hs * 0.18, hs * 0.78], [hs * 0.56, hs * 0.44, hs * 0.62], mBelly);
+    addPart(headPiv, 'sphere', [0, hs * 0.24, hs * 1.10], [hs * 0.24, hs * 0.20, hs * 0.20], mNose);
+    // Floppy or perky ears!
+    if (cfg.perkyEars) {
+      addPart(headPiv, 'cone', [-hs * 0.38, hs * 0.92, hs * 0.10], [hs * 0.34, hs * 0.56, hs * 0.24], mEar, [0, 0, 14]);
+      addPart(headPiv, 'cone', [ hs * 0.38, hs * 0.92, hs * 0.10], [hs * 0.34, hs * 0.56, hs * 0.24], mEar, [0, 0, -14]);
+    } else {
+      addPart(headPiv, 'box', [-hs * 0.48, hs * 0.22, hs * 0.08], [hs * 0.18, hs * 0.62, hs * 0.36], mEar, [0, 0, 12]);
+      addPart(headPiv, 'box', [ hs * 0.48, hs * 0.22, hs * 0.08], [hs * 0.18, hs * 0.62, hs * 0.36], mEar, [0, 0, -12]);
+    }
+    dRoot.addChild(headPiv);
+
+    // Wagging tail pivot
+    const tailPiv = new pc.Entity();
+    tailPiv.setLocalPosition(0, bodyY + cfg.bodyH * 0.28, -bodyL * 0.46);
+    addPart(tailPiv, 'cylinder', [0, cfg.tailL * 0.42, -cfg.tailL * 0.34], [0.048, cfg.tailL, 0.048], mFur, [-42, 0, 0]);
+    dRoot.addChild(tailPiv);
+
+    // 4 articulated trotting legs
+    const makeDogLeg = (lx, lz) => {
+      const piv = new pc.Entity();
+      piv.setLocalPosition(lx, legH, lz);
+      addPart(piv, 'cylinder', [0, -legH * 0.5, 0], [0.058, legH, 0.058], mFur);
+      addPart(piv, 'sphere', [0, -legH + 0.025, 0.015], [0.068, 0.05, 0.08], mBelly);
+      dRoot.addChild(piv);
+      return piv;
+    };
+    const lFL = makeDogLeg(-bodyW * 0.34,  bodyL * 0.34);
+    const lFR = makeDogLeg( bodyW * 0.34,  bodyL * 0.34);
+    const lBL = makeDogLeg(-bodyW * 0.34, -bodyL * 0.34);
+    const lBR = makeDogLeg( bodyW * 0.34, -bodyL * 0.34);
+
+    return {
+      root: dRoot,
+      headPiv,
+      tailPiv,
+      legs: [lFL, lFR, lBL, lBR],
+      collarLocal: new pc.Vec3(0, neckY + 0.02, neckZ),
+    };
+  }
+
+  const SPECS = [
+    {
+      // Walker 1: Right in front of living room window immediately, strolling South (+W) with a Golden Retriever!
+      u: -8.78, dir: +1, w: -0.35, speed: 0.82, dogSide: +0.34, dogLead: 0.76,
+      person: {
+        skin: [0.85, 0.68, 0.56], hair: [0.16, 0.12, 0.10], coat: [0.74, 0.34, 0.22],
+        pants: [0.18, 0.20, 0.25], shoe: [0.90, 0.89, 0.86], bag: [0.62, 0.45, 0.28], beanie: false,
+      },
+      dog: {
+        fur: [0.84, 0.64, 0.34], belly: [0.92, 0.78, 0.52], ear: [0.72, 0.50, 0.22],
+        collar: [0.82, 0.18, 0.16], bodyL: 0.68, bodyW: 0.24, bodyH: 0.25, legH: 0.36, headS: 0.20, tailL: 0.32, perkyEars: false,
+      },
+      leashColor: [0.78, 0.18, 0.16],
+    },
+    {
+      // Walker 2: Strolling North (-W) with a happy Pembroke Welsh Corgi!
+      u: -9.40, dir: -1, w: +3.10, speed: 0.74, dogSide: +0.30, dogLead: 0.68,
+      person: {
+        skin: [0.72, 0.52, 0.38], hair: [0.86, 0.82, 0.72], coat: [0.18, 0.36, 0.24],
+        pants: [0.14, 0.15, 0.18], shoe: [0.42, 0.26, 0.16], bag: [0.22, 0.22, 0.24], beanie: true,
+      },
+      dog: {
+        fur: [0.82, 0.48, 0.22], belly: [0.95, 0.93, 0.89], ear: [0.78, 0.44, 0.18],
+        collar: [0.16, 0.42, 0.78], bodyL: 0.52, bodyW: 0.20, bodyH: 0.18, legH: 0.16, headS: 0.17, tailL: 0.10, perkyEars: true,
+      },
+      leashColor: [0.16, 0.36, 0.68],
+    },
+    {
+      // Walker 3: Strolling South (+W) with a glossy Black Lab / Poodle mix!
+      u: -9.88, dir: +1, w: -6.40, speed: 0.90, dogSide: -0.32, dogLead: 0.74,
+      person: {
+        skin: [0.90, 0.76, 0.66], hair: [0.28, 0.18, 0.12], coat: [0.15, 0.20, 0.34],
+        pants: [0.64, 0.55, 0.42], shoe: [0.12, 0.12, 0.14], bag: [0.54, 0.26, 0.18], beanie: false,
+      },
+      dog: {
+        fur: [0.12, 0.12, 0.14], belly: [0.16, 0.16, 0.18], ear: [0.09, 0.09, 0.11],
+        collar: [0.92, 0.24, 0.20], bodyL: 0.64, bodyW: 0.22, bodyH: 0.23, legH: 0.33, headS: 0.19, tailL: 0.28, perkyEars: false,
+      },
+      leashColor: [0.56, 0.36, 0.20],
+    },
+    {
+      // Walker 4: Strolling North (-W) with a cream French Bulldog / Terrier!
+      u: -9.08, dir: -1, w: +9.20, speed: 0.80, dogSide: -0.28, dogLead: 0.68,
+      person: {
+        skin: [0.80, 0.62, 0.48], hair: [0.10, 0.10, 0.12], coat: [0.68, 0.58, 0.42],
+        pants: [0.16, 0.24, 0.36], shoe: [0.86, 0.84, 0.80], bag: [0.18, 0.32, 0.22], beanie: true,
+      },
+      dog: {
+        fur: [0.88, 0.84, 0.76], belly: [0.95, 0.93, 0.88], ear: [0.42, 0.36, 0.30],
+        collar: [0.20, 0.66, 0.46], bodyL: 0.48, bodyW: 0.20, bodyH: 0.20, legH: 0.22, headS: 0.17, tailL: 0.14, perkyEars: true,
+      },
+      leashColor: [0.18, 0.56, 0.40],
+    },
+  ];
+
+  const Y_SIDEWALK = -0.18;
+  const W_LIMIT = 12.2;
+  const pairs = [];
+  const tmpUp = new pc.Vec3(0, 1, 0);
+  const tmpDir = new pc.Vec3();
+  const tmpAxis = new pc.Vec3();
+  const tmpQuat = new pc.Quat();
+  const tmpHand = new pc.Vec3();
+  const tmpCollar = new pc.Vec3();
+
+  for (let i = 0; i < SPECS.length; i++) {
+    const s = SPECS[i];
+    const grp = new pc.Entity(`sidewalk-pair-${i}`);
+    grp.setLocalPosition(s.u, Y_SIDEWALK, s.w);
+    grp.setLocalEulerAngles(0, s.dir > 0 ? 0 : 180, 0);
+    root.addChild(grp);
+
+    const person = buildPerson(s.person);
+    grp.addChild(person.root);
+
+    const dog = buildDog(s.dog);
+    dog.root.setLocalPosition(s.dogSide, 0, s.dogLead);
+    grp.addChild(dog.root);
+
+    const mLeash = makeMat(s.leashColor, 0.3);
+    const leash = addPart(grp, 'cylinder', [0, 0.6, 0.4], [0.011, 1.0, 0.011], mLeash);
+
+    pairs.push({
+      spec: s,
+      grp,
+      person,
+      dog,
+      leash,
+      w: s.w,
+      phase: i * 2.1,
+    });
+  }
+
+  function update(dt, totalTime, effNight, effDusk) {
+    const dayScale = Math.max(0.16, 1.0 - 0.74 * effNight);
+    for (let i = 0; i < trackedMats.length; i++) {
+      const tm = trackedMats[i];
+      tm.mat.emissive.set(
+        tm.base[0] * 0.26 * dayScale + 0.04 * effDusk,
+        tm.base[1] * 0.26 * dayScale + 0.02 * effDusk,
+        tm.base[2] * 0.26 * dayScale
+      );
+      tm.mat.update();
+    }
+
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
+      const s = p.spec;
+      p.w += s.dir * s.speed * dt;
+      if (p.w > W_LIMIT) p.w = -W_LIMIT;
+      if (p.w < -W_LIMIT) p.w = W_LIMIT;
+      p.grp.setLocalPosition(s.u, Y_SIDEWALK, p.w);
+
+      // Person natural walking gait
+      const stride = totalTime * (s.speed * 6.2) + p.phase;
+      const legSwing = Math.sin(stride) * 24.0;
+      const armSwing = Math.sin(stride) * 16.0;
+      const bob = Math.abs(Math.sin(stride)) * 0.018;
+      p.person.root.setLocalPosition(0, bob, 0);
+      p.person.legL.setLocalEulerAngles( legSwing, 0, 0);
+      p.person.legR.setLocalEulerAngles(-legSwing, 0, 0);
+      p.person.armL.setLocalEulerAngles(-armSwing, 0, 0);
+      p.person.armR.setLocalEulerAngles( armSwing * 0.28, 0, 0);
+
+      // Dog bouncy trot gait + happy fast tail wag + curious weave!
+      const trot = totalTime * (s.speed * 11.2) + p.phase * 1.7;
+      const dSwing = Math.sin(trot) * 28.0;
+      const dBob = Math.abs(Math.sin(trot)) * 0.016;
+      const weaveX = Math.sin(totalTime * 1.1 + p.phase) * 0.08;
+      const surgeZ = Math.cos(totalTime * 0.9 + p.phase) * 0.06;
+      const dogX = s.dogSide + weaveX;
+      const dogZ = s.dogLead + surgeZ;
+      p.dog.root.setLocalPosition(dogX, dBob, dogZ);
+      p.dog.legs[0].setLocalEulerAngles( dSwing, 0, 0); // FL
+      p.dog.legs[3].setLocalEulerAngles( dSwing, 0, 0); // BR
+      p.dog.legs[1].setLocalEulerAngles(-dSwing, 0, 0); // FR
+      p.dog.legs[2].setLocalEulerAngles(-dSwing, 0, 0); // BL
+      p.dog.tailPiv.setLocalEulerAngles(0, Math.sin(totalTime * 12.5 + p.phase) * 28.0, 0);
+      p.dog.headPiv.setLocalEulerAngles(6.0 + Math.sin(totalTime * 2.8 + p.phase) * 9.0, Math.sin(totalTime * 1.6 + p.phase) * 14.0, 0);
+
+      // Update taut 3D leash cylinder from walker's right hand to dog's collar!
+      tmpHand.set(0.23, 0.84 + bob, 0.16);
+      tmpCollar.set(dogX + p.dog.collarLocal.x, dBob + p.dog.collarLocal.y, dogZ + p.dog.collarLocal.z);
+      tmpDir.sub2(tmpCollar, tmpHand);
+      const len = Math.max(0.1, tmpDir.length());
+      p.leash.setLocalPosition(
+        (tmpHand.x + tmpCollar.x) * 0.5,
+        (tmpHand.y + tmpCollar.y) * 0.5,
+        (tmpHand.z + tmpCollar.z) * 0.5
+      );
+      p.leash.setLocalScale(0.011, len, 0.011);
+      tmpDir.mulScalar(1.0 / len);
+      const dot = Math.max(-1, Math.min(1, tmpUp.dot(tmpDir)));
+      tmpAxis.cross(tmpUp, tmpDir);
+      if (tmpAxis.lengthSq() > 1e-6) {
+        tmpAxis.normalize();
+        tmpQuat.setFromAxisAngle(tmpAxis, Math.acos(dot) * (180 / Math.PI));
+        p.leash.setLocalRotation(tmpQuat);
+      }
+    }
+  }
+
+  return { update, count: () => pairs.length };
+}
+
+// =============================================================================
 // 7. MAIN LIVE WORLD CONTROLLER
 // =============================================================================
 export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, practicalLightsRoot, callbacks = {}) {
@@ -3304,6 +3641,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   const mirrorSys = buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayer.id, mirrorsLayer.id);
   const pillowSys = createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid, sound);
   const soccerSys = createSoccerBallSystem(rootEntity, cameraEntity, collisionGrid, sound);
+  const sidewalkWalkers = createSidewalkWalkers(app, collisionGrid);
 
   const echoRingMat = mats.get('mat_echo_ring');
   const pcLedMat = mats.get('mat_pc_pwr_led');
@@ -3313,9 +3651,18 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   let vinylIdx = -1; // -1 = original At the Gates!
   let vinylTex = null;
 
-  // Interactive lamps, ALL ceiling lights & kitchen under-cabinet light state
-  const lampState = { living: true, office: true, bedroom: true, happylight: true };
+  // Interactive lamps, ALL ceiling lights, Philips Hue Play bars & real time-of-day lighting simulation
+  const lampState = { living: true, office: true, bedroom: true, happylight: true, bath: true, hall_mirror: true };
   const ceilState = { living: true, office: true, bedroom: true, kitchen_uc: true, kitchen_ceil: false };
+  const HUE_PRESETS = [
+    { name: 'sunset', L: [1.00, 0.48, 0.16], R: [1.00, 0.32, 0.22], inten: 1.95 },
+    { name: 'vapor',  L: [0.18, 0.84, 1.00], R: [0.98, 0.22, 0.76], inten: 2.05 },
+    { name: 'cozy',   L: [1.00, 0.72, 0.38], R: [1.00, 0.72, 0.38], inten: 1.75 },
+    { name: 'cool',   L: [0.80, 0.90, 1.00], R: [0.80, 0.90, 1.00], inten: 1.75 },
+    { name: 'off',    L: [0.00, 0.00, 0.00], R: [0.00, 0.00, 0.00], inten: 0.00 },
+  ];
+  let hueModeIdx = 0; // Starts in warm Sunset bias wash behind desk monitors!
+  let timeOfDayMode = 'live'; // 'live' | 'day' | 'dusk' | 'night'
   let echoSwirlUntil = 0;
   let presence = null;
 
@@ -3325,75 +3672,171 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     if (ent && ent.light) ent.light.intensity = on ? origIntensity : 0.0;
   }
 
+  function applyHueState() {
+    const p = HUE_PRESETS[hueModeIdx];
+    const on = p.inten > 0.01;
+    if (practicalLightsRoot) {
+      const lEnt = practicalLightsRoot.findByName('hue-bar-L');
+      const rEnt = practicalLightsRoot.findByName('hue-bar-R');
+      if (lEnt && lEnt.light) {
+        lEnt.light.color = new pc.Color(p.L[0], p.L[1], p.L[2]);
+        lEnt.light.intensity = p.inten;
+      }
+      if (rEnt && rEnt.light) {
+        rEnt.light.color = new pc.Color(p.R[0], p.R[1], p.R[2]);
+        rEnt.light.intensity = p.inten;
+      }
+    }
+    const mL = mats.get('mat_hue_bar_L');
+    const mR = mats.get('mat_hue_bar_R');
+    if (mL) { mL.emissive.set(on ? p.L[0] * 1.15 : 0.0, on ? p.L[1] * 1.15 : 0.0, on ? p.L[2] * 1.15 : 0.0); mL.update(); }
+    if (mR) { mR.emissive.set(on ? p.R[0] * 1.15 : 0.0, on ? p.R[1] * 1.15 : 0.0, on ? p.R[2] * 1.15 : 0.0); mR.update(); }
+  }
+
+  function cycleHueBars() {
+    hueModeIdx = (hueModeIdx + 1) % HUE_PRESETS.length;
+    sound.playFoley('switch');
+    applyHueState();
+    return `philips hue play bars · ${HUE_PRESETS[hueModeIdx].name}`;
+  }
+
+  function setTimeOfDayMode(mode) {
+    if (!['live', 'day', 'dusk', 'night'].includes(mode)) return '';
+    timeOfDayMode = mode;
+    return `lighting time · ${mode}`;
+  }
+
+  function applyCeilingVisual(which, on) {
+    if (which === 'living') {
+      setLightEnabled('ceil-living', on, 0.82);
+      const bm = mats.get('fan_liv_bulb');
+      if (bm) { bm.emissive.set(on ? 0.95 : 0.0, on ? 0.86 : 0.0, on ? 0.65 : 0.0); bm.update(); }
+    } else if (which === 'office') {
+      setLightEnabled('ceil-office', on, 0.76);
+      const bm = mats.get('fan_off_bulb');
+      if (bm) { bm.emissive.set(on ? 0.95 : 0.0, on ? 0.86 : 0.0, on ? 0.65 : 0.0); bm.update(); }
+    } else if (which === 'bedroom') {
+      setLightEnabled('ceil-bedroom', on, 0.76);
+      const bm = mats.get('fan_bed_bulb');
+      if (bm) { bm.emissive.set(on ? 0.92 : 0.0, on ? 0.80 : 0.0, on ? 0.56 : 0.0); bm.update(); }
+    } else if (which === 'kitchen_uc') {
+      setLightEnabled('lamp-kitchen-uc', on, 0.70);
+      const um = mats.get('under_cab_led');
+      if (um) { um.emissive.set(on ? 0.92 : 0.0, on ? 0.80 : 0.0, on ? 0.56 : 0.0); um.update(); }
+    } else if (which === 'kitchen_ceil') {
+      setLightEnabled('ceil-kitchen', on, 0.72);
+      const km = mats.get('ceil_kit_dome');
+      if (km) { km.emissive.set(on ? 0.90 : 0.0, on ? 0.86 : 0.0, on ? 0.72 : 0.0); km.update(); }
+    }
+  }
+
+  function applyLampVisual(which, on) {
+    if (which === 'living') {
+      setLightEnabled('lamp-living-west', on, 0.72);
+      const sm = mats.get('liv_plain_shade') || mats.get('mta_drum_shade');
+      if (sm) { sm.emissive.set(on ? 0.86 : 0.0, on ? 0.72 : 0.0, on ? 0.42 : 0.0); sm.update(); }
+    } else if (which === 'office') {
+      setLightEnabled('lamp-office-flr', on, 0.65);
+      const om = mats.get('hero_brightech_floor_lamp');
+      if (om) { om.emissive.set(on ? 0.14 : 0.0, on ? 0.10 : 0.0, on ? 0.05 : 0.0); om.update(); }
+    } else if (which === 'bedroom') {
+      setLightEnabled('lamp-bedroom-se', on, 0.66);
+      const bm = mats.get('bed_lamp_shade');
+      if (bm) { bm.emissive.set(on ? 0.56 : 0.0, on ? 0.42 : 0.0, on ? 0.18 : 0.0); bm.update(); }
+      const bl = mats.get('hero_bed_se_table_lamp');
+      if (bl) { bl.emissive.set(on ? 0.86 : 0.0, on ? 0.66 : 0.0, on ? 0.30 : 0.0); bl.update(); }
+    } else if (which === 'happylight') {
+      setLightEnabled('lamp-happylight', on, 0.38);
+      const hm = mats.get('hero_verilux_happylight');
+      if (hm) { hm.emissive.set(on ? 0.72 : 0.0, on ? 0.68 : 0.0, on ? 0.56 : 0.0); hm.update(); }
+    } else if (which === 'bath') {
+      setLightEnabled('lamp-bath-vanity', on, 0.65);
+      const gb = mats.get('glow_bulb');
+      if (gb) { gb.emissive.set(on ? 0.98 : 0.0, on ? 0.92 : 0.0, on ? 0.80 : 0.0); gb.update(); }
+    } else if (which === 'hall_mirror') {
+      setLightEnabled('lamp-hall-mirror', on, 0.56);
+      const lw = mats.get('led_white_strip');
+      if (lw) { lw.emissive.set(on ? 1.0 : 0.0, on ? 1.0 : 0.0, on ? 1.0 : 0.0); lw.update(); }
+    }
+  }
+
+  function anyRoomLightOn() {
+    return (
+      ceilState.living || ceilState.office || ceilState.bedroom || ceilState.kitchen_uc || ceilState.kitchen_ceil ||
+      lampState.living || lampState.office || lampState.bedroom || lampState.happylight || lampState.bath || lampState.hall_mirror ||
+      HUE_PRESETS[hueModeIdx].inten > 0.01
+    );
+  }
+
+  function countActiveRoomLightsRatio() {
+    let onCount = 0;
+    const total = 11;
+    if (ceilState.living) onCount += 1.4;
+    if (ceilState.office) onCount += 1.3;
+    if (ceilState.bedroom) onCount += 1.3;
+    if (ceilState.kitchen_uc) onCount += 0.9;
+    if (ceilState.kitchen_ceil) onCount += 1.0;
+    if (lampState.living) onCount += 0.9;
+    if (lampState.office) onCount += 0.8;
+    if (lampState.bedroom) onCount += 0.8;
+    if (lampState.happylight) onCount += 0.4;
+    if (lampState.bath) onCount += 0.6;
+    if (lampState.hall_mirror) onCount += 0.6;
+    if (HUE_PRESETS[hueModeIdx].inten > 0.01) onCount += 1.0;
+    return Math.min(1.0, onCount / total);
+  }
+
+  function toggleAllRoomLights() {
+    const turnOn = !anyRoomLightOn();
+    sound.playFoley('switch');
+    for (const k of ['living', 'office', 'bedroom', 'kitchen_uc']) {
+      ceilState[k] = turnOn;
+      applyCeilingVisual(k, turnOn);
+    }
+    ceilState.kitchen_ceil = false;
+    applyCeilingVisual('kitchen_ceil', false);
+    for (const k of Object.keys(lampState)) {
+      lampState[k] = turnOn;
+      applyLampVisual(k, turnOn);
+    }
+    hueModeIdx = turnOn ? 0 : (HUE_PRESETS.length - 1);
+    applyHueState();
+    return turnOn ? 'all room lights · on' : 'all room lights · off (electronics only)';
+  }
+
   function toggleCeilingLight(which) {
     if (!(which in ceilState)) return '';
     ceilState[which] = !ceilState[which];
     const on = ceilState[which];
     sound.playFoley('switch');
-    if (which === 'living') {
-      setLightEnabled('ceil-living', on, 0.42);
-      const bm = mats.get('fan_liv_bulb');
-      if (bm) { bm.emissive.set(on ? 0.95 : 0.0, on ? 0.86 : 0.0, on ? 0.65 : 0.0); bm.update(); }
-      return `living ceiling light · ${on ? 'on' : 'off'}`;
-    }
-    if (which === 'office') {
-      setLightEnabled('ceil-office', on, 0.36);
-      const bm = mats.get('fan_off_bulb');
-      if (bm) { bm.emissive.set(on ? 0.95 : 0.0, on ? 0.86 : 0.0, on ? 0.65 : 0.0); bm.update(); }
-      return `office ceiling light · ${on ? 'on' : 'off'}`;
-    }
-    if (which === 'bedroom') {
-      setLightEnabled('ceil-bedroom', on, 0.34);
-      const bm = mats.get('fan_bed_bulb');
-      if (bm) { bm.emissive.set(on ? 0.92 : 0.0, on ? 0.80 : 0.0, on ? 0.56 : 0.0); bm.update(); }
-      return `bedroom ceiling light · ${on ? 'on' : 'off'}`;
-    }
-    if (which === 'kitchen_uc') {
-      setLightEnabled('lamp-kitchen-uc', on, 0.42);
-      const um = mats.get('under_cab_led');
-      if (um) { um.emissive.set(on ? 0.92 : 0.0, on ? 0.80 : 0.0, on ? 0.56 : 0.0); um.update(); }
-      return `kitchen under-cabinet lights · ${on ? 'on' : 'off'}`;
-    }
-    if (which === 'kitchen_ceil') {
-      setLightEnabled('ceil-kitchen', on, 0.34);
-      const km = mats.get('ceil_kit_dome');
-      if (km) { km.emissive.set(on ? 0.90 : 0.0, on ? 0.86 : 0.0, on ? 0.72 : 0.0); km.update(); }
-      return `kitchen overhead light · ${on ? 'on' : 'off'}`;
-    }
-    return '';
+    applyCeilingVisual(which, on);
+    const names = {
+      living: 'living ceiling light',
+      office: 'office ceiling light',
+      bedroom: 'bedroom ceiling light',
+      kitchen_uc: 'kitchen under-cabinet lights',
+      kitchen_ceil: 'kitchen overhead light',
+    };
+    return `${names[which] || which} · ${on ? 'on' : 'off'}`;
   }
 
   function toggleLamp(which) {
+    if (!(which in lampState)) return '';
     lampState[which] = !lampState[which];
     const on = lampState[which];
     sound.playFoley('switch');
-    if (which === 'living') {
-      setLightEnabled('lamp-living-west', on, 0.48);
-      const sm = mats.get('liv_plain_shade') || mats.get('mta_drum_shade');
-      if (sm) { sm.emissive.set(on ? 0.86 : 0.0, on ? 0.72 : 0.0, on ? 0.42 : 0.0); sm.update(); }
-      return `living floor lamp · ${on ? 'on' : 'off'}`;
-    }
-    if (which === 'office') {
-      setLightEnabled('lamp-office-flr', on, 0.38);
-      const om = mats.get('hero_brightech_floor_lamp');
-      if (om) { om.emissive.set(on ? 0.14 : 0.0, on ? 0.10 : 0.0, on ? 0.05 : 0.0); om.update(); }
-      return `office floor lamp · ${on ? 'on' : 'off'}`;
-    }
-    if (which === 'bedroom') {
-      setLightEnabled('lamp-bedroom-se', on, 0.40);
-      const bm = mats.get('bed_lamp_shade');
-      if (bm) { bm.emissive.set(on ? 0.56 : 0.0, on ? 0.42 : 0.0, on ? 0.18 : 0.0); bm.update(); }
-      const bl = mats.get('hero_bed_se_table_lamp');
-      if (bl) { bl.emissive.set(on ? 0.86 : 0.0, on ? 0.66 : 0.0, on ? 0.30 : 0.0); bl.update(); }
-      return `bedroom lamp · ${on ? 'on' : 'off'}`;
-    }
-    if (which === 'happylight') {
-      const hm = mats.get('hero_verilux_happylight');
-      if (hm) { hm.emissive.set(on ? 0.72 : 0.0, on ? 0.68 : 0.0, on ? 0.56 : 0.0); hm.update(); }
-      return `verilux happylight · ${on ? 'on' : 'off'}`;
-    }
-    return '';
+    applyLampVisual(which, on);
+    const names = {
+      living: 'living floor lamp',
+      office: 'office floor lamp',
+      bedroom: 'bedroom lamp',
+      happylight: 'verilux happylight',
+      bath: 'bathroom vanity light',
+      hall_mirror: 'hallway mirror led',
+    };
+    return `${names[which] || which} · ${on ? 'on' : 'off'}`;
   }
+  applyHueState();
 
   function cycleVinylCover() {
     if (!vinylMat || !liveTv) return 'vinyl · at the gates';
@@ -3507,6 +3950,10 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     { id: 'office_lamp', label: 'click · toggle office floor lamp', posW: toW(1.75, 1.44, -1.11), radius: 0.24, maxDist: 4.5 },
     { id: 'bedroom_lamp', label: 'click · toggle bedroom corner lamp', posW: toW(7.66, 0.92, 1.50), radius: 0.22, maxDist: 4.5 },
     { id: 'happylight', label: 'click · toggle verilux happylight', posW: toW(3.70, 0.89, -0.80), radius: 0.20, maxDist: 4.0 },
+    { id: 'hue_bars', label: 'click · cycle philips hue play bars', posW: toW(2.58, 0.90, -1.23), radius: 0.16, maxDist: 4.0 },
+    { id: 'hue_bars', label: 'click · cycle philips hue play bars', posW: toW(3.34, 0.90, -1.23), radius: 0.16, maxDist: 4.0 },
+    { id: 'bath_lamp', label: 'click · toggle bathroom vanity light', posW: toW(0.24, 2.02, -1.04), radius: 0.26, maxDist: 3.6 },
+    { id: 'hall_mirror_lamp', label: 'click · toggle hallway mirror led', posW: toW(0.10, 1.24, 0.32), radius: 0.15, maxDist: 3.6 },
     { id: 'echo_dot', label: 'click · ping amazon echo dot', posW: toW(7.575, 0.81, 1.385), radius: 0.16, maxDist: 3.8 },
     { id: 'tidbyt', label: 'click · tap tidbyt background', posW: toW(-3.83, 1.60, -0.78), radius: 0.17, maxDist: 3.8 },
     { id: 'vinyl', label: 'click · swap vinyl cover (spotify)', posW: toW(-4.18, 1.22, -0.88), radius: 0.20, maxDist: 3.8 },
@@ -3594,6 +4041,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     if (item.id === 'office_lamp') return toggleLamp('office');
     if (item.id === 'bedroom_lamp') return toggleLamp('bedroom');
     if (item.id === 'happylight') return toggleLamp('happylight');
+    if (item.id === 'bath_lamp') return toggleLamp('bath');
+    if (item.id === 'hall_mirror_lamp') return toggleLamp('hall_mirror');
+    if (item.id === 'hue_bars') return cycleHueBars();
     if (item.id === 'ceil_living') return toggleCeilingLight('living');
     if (item.id === 'ceil_office') return toggleCeilingLight('office');
     if (item.id === 'ceil_bedroom') return toggleCeilingLight('bedroom');
@@ -3731,9 +4181,16 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       siteState.frames++;
     }
 
-    // B) Live Brooklyn weather windows (sky, clouds, brownstones, rain/snow!)
+    // B) Live Brooklyn weather windows (respects live / day / dusk / night lighting override!)
+    const effWx = timeOfDayMode === 'day'
+      ? { ...wx, night: 0, dusk: 0 }
+      : timeOfDayMode === 'dusk'
+        ? { ...wx, night: 0.28, dusk: 0.92 }
+        : timeOfDayMode === 'night'
+          ? { ...wx, night: 1.0, dusk: 0.0 }
+          : wx;
     if (winWeather) {
-      winWeather.update(wx, totalTime, perfNow);
+      winWeather.update(effWx, totalTime, perfNow);
     }
 
     // C) Live interactive LG OLED TV (Spotify / League / Fireplace / Off)
@@ -3820,32 +4277,84 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       steamLedMat.update();
     }
 
-    // I) Window daylight warmth + 3D Brooklyn exterior dusk/night sync
-    if (practicalLightsRoot && wx.ready) {
-      const dayIntensity = 0.28 * (1.0 - 0.55 * wx.night);
-      const winR = 0.96 + 0.04 * wx.dusk - 0.14 * wx.night;
-      const winG = 0.98 - 0.14 * wx.dusk - 0.12 * wx.night;
-      const winB = 1.00 - 0.28 * wx.dusk;
+    // I) REALISTIC DYNAMIC LIGHTING SIMULATION (real night darkness when room lights are off — ONLY electronics produce light!)
+    const effNight = Math.max(0, Math.min(1, effWx.night || 0));
+    const effDusk = Math.max(0, Math.min(1, effWx.dusk || 0));
+    const dayFactor = Math.max(0, 1.0 - effNight);
+    const activeRatio = countActiveRoomLightsRatio();
+    const keyL = callbacks.keyLight && callbacks.keyLight.light;
+    const fillL = callbacks.fillLight && callbacks.fillLight.light;
+
+    if (app && app.scene) {
+      // Daylight sunlight/IBL fades to near-zero at night; active room lights provide soft interior bounce!
+      const skyBase = 0.022 + 0.56 * dayFactor + 0.14 * effDusk * (1.0 - effNight);
+      const roomBounce = activeRatio * (0.28 + 0.08 * effNight);
+      app.scene.skyboxIntensity = Math.min(0.74, skyBase + roomBounce);
+
+      const ambR = 0.012 + 0.34 * dayFactor + 0.14 * effDusk + activeRatio * 0.15;
+      const ambG = 0.014 + 0.34 * dayFactor + 0.09 * effDusk + activeRatio * 0.13;
+      const ambB = 0.022 + 0.36 * dayFactor + 0.06 * effDusk + activeRatio * 0.10;
+      app.scene.ambientLight.set(Math.min(0.50, ambR), Math.min(0.49, ambG), Math.min(0.48, ambB));
+    }
+    if (keyL) {
+      keyL.intensity = 0.012 + 0.48 * dayFactor + 0.12 * effDusk + activeRatio * 0.12;
+    }
+    if (fillL) {
+      fillL.intensity = 0.008 + 0.22 * dayFactor + activeRatio * 0.06;
+    }
+
+    if (practicalLightsRoot) {
+      // 1) Window daylight / moonlight
+      const winInt = 0.028 + 0.30 * dayFactor + 0.12 * effDusk;
+      const winR = 0.38 * effNight + (0.96 + 0.04 * effDusk) * dayFactor;
+      const winG = 0.48 * effNight + (0.98 - 0.16 * effDusk) * dayFactor;
+      const winB = 0.72 * effNight + (1.00 - 0.30 * effDusk) * dayFactor;
       for (const nm of ['day-living-win', 'day-bedroom-win']) {
         const le = practicalLightsRoot.findByName(nm);
         if (le && le.light) {
-          le.light.intensity = dayIntensity;
-          le.light.color.set(winR, winG, winB);
+          le.light.color = le.light.color.set(winR, winG, winB);
+          le.light.intensity = winInt;
         }
       }
+      // 2) Live LG OLED TV screen illumination (warm flickering orange firelight in fireplace mode, cool glow in Spotify/League, 0 when off!)
+      const tvLe = practicalLightsRoot.findByName('elec-tv');
+      if (tvLe && tvLe.light && liveTv) {
+        const tm = liveTv.getMode();
+        if (tm === 'fireplace') {
+          const flk = 0.84 + 0.16 * Math.sin(totalTime * 7.8) * Math.cos(totalTime * 3.3);
+          tvLe.light.color = tvLe.light.color.set(1.0, 0.44 + 0.06 * flk, 0.14);
+          tvLe.light.intensity = (0.52 + 0.58 * effNight) * flk;
+        } else if (tm === 'off') {
+          tvLe.light.intensity = 0.0;
+        } else {
+          tvLe.light.color = tvLe.light.color.set(0.46, 0.74, 1.0);
+          tvLe.light.intensity = 0.24 + 0.38 * effNight;
+        }
+      }
+      // 3) Office monitors + Tidbyt + Echo Dot + Kitchen digital clocks glow noticeably in dark rooms!
+      const monLe = practicalLightsRoot.findByName('elec-monitors');
+      if (monLe && monLe.light) monLe.light.intensity = 0.22 + 0.44 * effNight;
+      const tidLe = practicalLightsRoot.findByName('elec-tidbyt');
+      if (tidLe && tidLe.light) tidLe.light.intensity = 0.12 + 0.22 * effNight;
+      const echoLe = practicalLightsRoot.findByName('elec-echo');
+      if (echoLe && echoLe.light) echoLe.light.intensity = (totalTime < echoSwirlUntil ? 0.44 : 0.12 + 0.20 * effNight);
+      const clkLe = practicalLightsRoot.findByName('elec-kitchen-clk');
+      if (clkLe && clkLe.light) clkLe.light.intensity = 0.06 + 0.14 * effNight;
     }
-    // Sync 3D exterior brownstone lit windows & facade ambient warmth to live Brooklyn day/dusk/night
+
+    // Sync 3D exterior brownstone lit windows & facade ambient warmth to live/selected day/dusk/night
     const extLitMat = mats.get('ext_win_lit');
     if (extLitMat) {
-      const litGain = 0.28 + 0.95 * (wx.night || 0) + 0.45 * (wx.dusk || 0);
+      const litGain = 0.25 + 1.00 * effNight + 0.48 * effDusk;
       extLitMat.emissive.set(0.95 * litGain, 0.78 * litGain, 0.48 * litGain);
       extLitMat.update();
     }
-    const dayScale = Math.max(0.18, 1.0 - 0.72 * (wx.night || 0));
+    const dayScale = Math.max(0.08, 1.0 - 0.86 * effNight);
     for (const [mName, baseRgb] of [
       ['ext_brick_red', [0.22, 0.14, 0.11]],
       ['ext_brick_brown', [0.19, 0.15, 0.12]],
       ['ext_limestone', [0.24, 0.21, 0.18]],
+      ['ext_concrete', [0.20, 0.20, 0.20]],
       ['ext_tree_leaf', [0.16, 0.25, 0.12]],
       ['ext_tree_leaf_d', [0.11, 0.18, 0.09]],
       ['ext_skyline', [0.28, 0.32, 0.38]],
@@ -3853,19 +4362,20 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       const em = mats.get(mName);
       if (em) {
         em.emissive.set(
-          baseRgb[0] * dayScale + 0.08 * (wx.dusk || 0),
-          baseRgb[1] * dayScale + 0.04 * (wx.dusk || 0),
+          baseRgb[0] * dayScale + 0.08 * effDusk,
+          baseRgb[1] * dayScale + 0.04 * effDusk,
           baseRgb[2] * dayScale
         );
         em.update();
       }
     }
 
-    // J) Spatial ambient audio (incl. fireplace crackling!) + fluid ragdoll pillows + kickable soccer ball
+    // J) Spatial ambient audio (incl. fireplace crackling!) + fluid ragdoll pillows + kickable soccer ball + first-floor sidewalk dog-walkers
     const camPos = cameraEntity.getPosition();
     sound.update(camPos, wx, fanSpeedMode, liveTv ? liveTv.getMode() : '');
     pillowSys.update(safeDt, camPos, perfNow);
     soccerSys.update(safeDt, camPos, state.vel, perfNow);
+    sidewalkWalkers.update(safeDt, totalTime, effNight, effDusk);
 
     // K) Hovering mini cinewhoop FPV drone pose
     drone.root.enabled = true;
@@ -3940,6 +4450,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     cycleFan,
     toggleCeilingLight,
     toggleLamp,
+    cycleHueBars,
+    toggleAllRoomLights,
+    setTimeOfDayMode,
     toggleMirrors: () => {
       if (!mirrorSys) return false;
       mirrorSys.enabled = !mirrorSys.enabled;
@@ -3983,8 +4496,12 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       plantsCount: plants.length,
       pillowsCount: pillowSys.count(),
       soccerExists: soccerSys.exists(),
+      sidewalkWalkers: sidewalkWalkers.count(),
       sunClockHands: Boolean(sunBase.h && sunBase.m && sunBase.s),
       fanSpeed: ['off', 'lazy', 'breezy'][fanSpeedMode],
+      hueMode: HUE_PRESETS[hueModeIdx].name,
+      timeOfDay: timeOfDayMode,
+      anyRoomLightOn: anyRoomLightOn(),
       lamps: { ...lampState },
       ceilLights: { ...ceilState },
     }),

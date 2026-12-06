@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live16';
+import { createLiveWorld } from './live_world.js?v=live19';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -1067,20 +1067,31 @@ function ensurePracticalRoomLights() {
     practicalLightsRoot = new pc.Entity('practical-room-lights');
     app.root.addChild(practicalLightsRoot);
     const specs = [
-      // [name, localU, localY, localW, r, g, b, intensity, range] — controllable room lamps + ceiling fixtures!
-      ['lamp-living-west',  -5.45, 1.56,  0.85, 1.00, 0.89, 0.72, 0.48, 4.4],
-      ['ceil-living',       -4.75, 2.30,  0.20, 1.00, 0.93, 0.80, 0.42, 5.2],
-      ['day-living-win',    -5.80, 1.70, -0.05, 0.96, 0.98, 1.00, 0.26, 4.4],
-      ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.94, 0.82, 0.42, 3.6],
-      ['ceil-kitchen',      -2.05, 2.58, -0.15, 1.00, 0.95, 0.86, 0.00, 4.2], // Off by default (user uses under-cabinet lights!)
-      ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.95, 0.86, 0.32, 2.8],
-      ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.98, 0.94, 0.32, 2.8],
-      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.88, 0.68, 0.38, 3.8],
-      ['ceil-office',        2.76, 2.30, -0.10, 1.00, 0.93, 0.80, 0.36, 4.6],
-      ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.94, 0.84, 0.22, 3.2],
-      ['ceil-bedroom',       6.20, 2.30,  0.25, 1.00, 0.92, 0.78, 0.34, 4.8],
-      ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.84, 0.60, 0.40, 3.6],
-      ['day-bedroom-win',    7.45, 1.65,  0.05, 0.96, 0.98, 1.00, 0.24, 4.2],
+      // [name, localU, localY, localW, r, g, b, intensity, range] — full realistic practical + Hue + electronics lighting rig!
+      // 1) Room ceiling fixtures & practical lamps (ALL turn to 0.0 when switched off!)
+      ['lamp-living-west',  -5.45, 1.56,  0.85, 1.00, 0.87, 0.68, 0.72, 5.2],
+      ['ceil-living',       -4.75, 2.30,  0.20, 1.00, 0.92, 0.78, 0.82, 6.2],
+      ['day-living-win',    -5.80, 1.70, -0.05, 0.96, 0.98, 1.00, 0.30, 5.0],
+      ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.92, 0.78, 0.70, 4.2],
+      ['ceil-kitchen',      -2.05, 2.58, -0.15, 1.00, 0.94, 0.84, 0.00, 5.0], // Off by default
+      ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.65, 3.8],
+      ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.56, 3.6],
+      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.86, 0.64, 0.65, 4.6],
+      ['ceil-office',        2.76, 2.30, -0.10, 1.00, 0.92, 0.78, 0.76, 5.5],
+      ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.38, 2.4],
+      ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.92, 0.80, 0.00, 3.2], // Controlled with bedroom ceiling
+      ['ceil-bedroom',       6.20, 2.30,  0.25, 1.00, 0.91, 0.76, 0.76, 5.8],
+      ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.82, 0.56, 0.66, 4.4],
+      ['day-bedroom-win',    7.45, 1.65,  0.05, 0.96, 0.98, 1.00, 0.26, 4.8],
+      // 2) Twin Philips Hue Play Light Bars behind office monitors washing the North wall & Micah Ulrich wall flag!
+      ['hue-bar-L',          2.58, 1.18, -1.04, 1.00, 0.50, 0.18, 1.90, 4.4],
+      ['hue-bar-R',          3.34, 1.18, -1.04, 1.00, 0.36, 0.24, 1.90, 4.4],
+      // 3) Real Electronics Lights (the ONLY lights left glowing when all room lights are off at night!)
+      ['elec-tv',           -5.16, 1.02, -0.42, 0.48, 0.72, 1.00, 0.34, 4.8],
+      ['elec-monitors',      3.02, 1.08, -0.78, 0.80, 0.88, 1.00, 0.32, 3.2],
+      ['elec-tidbyt',       -3.83, 1.60, -0.66, 1.00, 0.74, 0.42, 0.14, 1.5],
+      ['elec-echo',          7.50, 0.86,  1.32, 0.15, 0.82, 1.00, 0.12, 1.3],
+      ['elec-kitchen-clk',  -1.95, 1.32, -0.78, 0.38, 0.86, 1.00, 0.08, 1.5],
     ];
     for (const [name, u, y, w, r, g, b, intensity, range] of specs) {
       const wp = mulMat3Vec(collisionGrid.R_l2w, u, y, w);
@@ -1143,7 +1154,7 @@ async function setViewMode(mode) {
     }
   } else if (mode === 'mesh' && !meshEntity) {
     const rawMeshUrl = (sceneConfig && sceneConfig.meshUrl) || './assets/apartment_mesh.glb';
-    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass151` : `${rawMeshUrl}?v=pass151`;
+    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass153` : `${rawMeshUrl}?v=pass153`;
     if (await urlExists(rawMeshUrl)) {
       setLoading(true, 'loading solid 3d mesh…', 45);
       try {
@@ -1163,13 +1174,15 @@ async function setViewMode(mode) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
     const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass151` : `${rawHybridUrl}?v=pass151`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass153` : `${rawHybridUrl}?v=pass153`;
     setLoading(true, 'loading 4k apartment twin…', 40);
     try {
       if (await urlExists(rawHybridUrl)) {
         await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity);
         initLiveClocks(simRootEntity);
         liveWorld = createLiveWorld(app, simRootEntity, cameraEntity, collisionGrid, practicalLightsRoot, {
+          keyLight: keyLightEntity,
+          fillLight: fillLightEntity,
           onTapTidbyt: () => {
             if (!liveClocks || !liveClocks.tidbyt) return 'tidbyt';
             liveClocks.tidbyt.styleOffset = ((liveClocks.tidbyt.styleOffset || 0) + 1) % liveClocks.tidbyt.styles.length;
@@ -1589,6 +1602,20 @@ function bindUiControls() {
       fanBtn.textContent = `fan: ${dbg.fanSpeed}`;
       fanBtn.classList.toggle('active', dbg.fanSpeed !== 'off');
     }
+    const hueBtn = document.getElementById('btn-hue-bars');
+    if (hueBtn && dbg.hueMode) {
+      hueBtn.textContent = `hue: ${dbg.hueMode}`;
+      hueBtn.classList.toggle('active', dbg.hueMode !== 'off');
+    }
+    const allBtn = document.getElementById('btn-all-lights');
+    if (allBtn) {
+      const anyOn = Boolean(dbg.anyRoomLightOn);
+      allBtn.textContent = anyOn ? 'all lights off' : 'all lights on';
+      allBtn.classList.toggle('active', !anyOn);
+    }
+    document.querySelectorAll('[data-tod]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tod === (dbg.timeOfDay || 'live'));
+    });
   };
   document.querySelectorAll('[data-ceil]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1607,6 +1634,29 @@ function bindUiControls() {
       syncLightMenuButtons();
     });
   }
+  const btnHueBars = document.getElementById('btn-hue-bars');
+  if (btnHueBars) {
+    btnHueBars.addEventListener('click', () => {
+      if (!liveWorld) return;
+      showToast(liveWorld.cycleHueBars());
+      syncLightMenuButtons();
+    });
+  }
+  const btnAllLights = document.getElementById('btn-all-lights');
+  if (btnAllLights) {
+    btnAllLights.addEventListener('click', () => {
+      if (!liveWorld) return;
+      showToast(liveWorld.toggleAllRoomLights());
+      syncLightMenuButtons();
+    });
+  }
+  document.querySelectorAll('[data-tod]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!liveWorld) return;
+      showToast(liveWorld.setTimeOfDayMode(btn.dataset.tod));
+      syncLightMenuButtons();
+    });
+  });
   setInterval(syncLightMenuButtons, 750);
 }
 

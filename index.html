@@ -84,7 +84,7 @@
       </div>
 
       <div class="panel-section">
-        <div class="section-label">ceiling lights &amp; fans</div>
+        <div class="section-label">lights, hue &amp; time</div>
         <div class="preset-row" role="group" aria-label="ceiling lights">
           <button class="seg-btn active" data-ceil="living" type="button">living</button>
           <button class="seg-btn active" data-ceil="office" type="button">office</button>
@@ -94,6 +94,16 @@
           <button class="seg-btn active" data-ceil="kitchen_uc" type="button">under-cab</button>
           <button class="seg-btn" data-ceil="kitchen_ceil" type="button">kitchen</button>
           <button class="seg-btn active" id="btn-fan-speed" type="button">fan: lazy</button>
+        </div>
+        <div class="preset-row" style="margin-top:6px" role="group" aria-label="hue bars and master lights">
+          <button class="seg-btn active" id="btn-hue-bars" type="button">hue: sunset</button>
+          <button class="seg-btn" id="btn-all-lights" type="button">all lights off</button>
+        </div>
+        <div class="preset-row" style="margin-top:6px" role="group" aria-label="time of day lighting">
+          <button class="seg-btn active" data-tod="live" type="button">live</button>
+          <button class="seg-btn" data-tod="day" type="button">day</button>
+          <button class="seg-btn" data-tod="dusk" type="button">dusk</button>
+          <button class="seg-btn" data-tod="night" type="button">night</button>
         </div>
       </div>
 
@@ -110,6 +120,6 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./viewer.js?v=live16"></script>
+  <script type="module" src="./viewer.js?v=live19"></script>
 </body>
 </html>
