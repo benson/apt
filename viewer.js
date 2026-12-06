@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live28';
+import { createLiveWorld } from './live_world.js?v=live29';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -1076,16 +1076,16 @@ function ensurePracticalRoomLights() {
       ['ceil-kitchen',      -2.05, 2.58, -0.15, 1.00, 0.94, 0.84, 0.00, 5.0], // Off by default
       ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.52, 3.8],
       ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.44, 3.6],
-      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.86, 0.64, 0.48, 4.6],
-      ['ceil-office',        2.76, 2.28, -0.10, 1.00, 0.92, 0.78, 0.56, 5.5],
-      ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.30, 2.4],
+      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.86, 0.64, 0.48, 2.45],
+      ['ceil-office',        2.76, 2.28, -0.10, 1.00, 0.92, 0.78, 0.56, 3.10],
+      ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.30, 1.35],
       ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.92, 0.80, 0.00, 3.2], // Controlled with bedroom ceiling
-      ['ceil-bedroom',       6.20, 2.28,  0.25, 1.00, 0.91, 0.76, 0.56, 5.8],
+      ['ceil-bedroom',       6.20, 2.28,  0.25, 1.00, 0.91, 0.76, 0.56, 5.2],
       ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.82, 0.56, 0.50, 4.4],
       ['day-bedroom-win',    7.45, 1.65,  0.05, 0.96, 0.98, 1.00, 0.24, 4.8],
       // 2) Twin horizontal Philips Hue Play Light Bars angled 45° back behind office monitors for soft wall-wash bias lighting!
-      ['hue-bar-L',          2.74, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 3.6],
-      ['hue-bar-R',          3.30, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 3.6],
+      ['hue-bar-L',          2.74, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 1.80],
+      ['hue-bar-R',          3.30, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 1.40],
       // 3) Real Electronics Lights (the ONLY lights left glowing when all room lights are off at night!)
       ['elec-tidbyt',       -3.83, 1.60, -0.66, 1.00, 0.74, 0.42, 0.14, 1.5],
       ['elec-echo',          7.50, 0.86,  1.32, 0.15, 0.82, 1.00, 0.12, 1.3],
@@ -1108,7 +1108,7 @@ function ensurePracticalRoomLights() {
     const screenSpots = [
       // [name, posU, posY, posW, tgtU, tgtY, tgtW, r, g, b, intensity, range]
       ['elec-tv',       -5.26, 1.00, -0.64, -4.40, 0.72, 1.05, 0.48, 0.72, 1.00, 0.42, 5.2],
-      ['elec-monitors',  3.02, 1.08, -0.96,  3.02, 0.78, 0.35, 0.80, 0.88, 1.00, 0.38, 3.6],
+      ['elec-monitors',  3.02, 1.08, -0.96,  3.02, 0.78, 0.35, 0.80, 0.88, 1.00, 0.38, 2.3],
     ];
     for (const [name, pu, py, pw, tu, ty, tw, r, g, b, intensity, range] of screenSpots) {
       const wp = mulMat3Vec(collisionGrid.R_l2w, pu, py, pw);

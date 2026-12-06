@@ -1647,7 +1647,9 @@ function buildFlyingBensonEntity(app, droneLayerId) {
     forcedFlapDeg: null,
   };
 
-  const url = './assets/flying_benson.glb?v=live28';
+  const qp = new URLSearchParams(window.location.search);
+  const bVar = qp.get('bensonVar');
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live29';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -1667,11 +1669,11 @@ function buildFlyingBensonEntity(app, droneLayerId) {
           m.cull = pc.CULLFACE_NONE;
           m.metalness = 0.02;
           m.gloss = m.glossInvert ? 0.84 : 0.16;
-          // Brighter true-to-photo self-lit legibility on the real headshot face so it never darkens into shadow in mirrors!
+          // Crisp studio front-fill on the head so eyes & catchlights stay bright and unshadowed in every mirror!
           if (m.diffuseMap) {
             m.emissiveMap = m.diffuseMap;
             const isHead = (m.name || '').includes('head') || (rc.entity && rc.entity.name === 'benson_head');
-            const eGain = isHead ? 0.36 : 0.18;
+            const eGain = isHead ? 0.56 : 0.20;
             m.emissive.set(eGain, eGain, eGain);
           }
           m.update();
@@ -1736,10 +1738,10 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
   const kRight = [-cY, 0, sY];
 
   const specs = [
-    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: 1024, resH: 2048 },
-    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: 1024, resH: 1024 },
-    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: 1024, resH: 2048 },
-    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: 512, resH: 2048 },
+    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: 1536, resH: 3072 },
+    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: 1536, resH: 1536 },
+    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: 1536, resH: 3072 },
+    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: 768, resH: 3072 },
   ];
 
   const worldLayer = app.scene.layers.getLayerByName('World');
@@ -5355,9 +5357,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         if (!shadowInitDone.has(nm)) {
           shadowInitDone.add(nm);
           le.light.shadowResolution = 512;
-          le.light.shadowBias = 0.42;
-          le.light.normalOffsetBias = 0.05;
-          le.light.shadowDistance = 8.0;
+          le.light.shadowBias = 0.09;
+          le.light.normalOffsetBias = 0.025;
+          le.light.shadowDistance = 7.0;
           le.light.castShadows = active;
           le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
         } else if (le.light.castShadows !== active) {
