@@ -2352,17 +2352,17 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         };
         for (let ix = 0; ix < NX; ix++) {
           for (let iy = 0; iy < NY; iy++) {
-            // Structural woven cloth edges: holds pillow length/width, buckles softly on compression
-            if (ix + 1 < NX) addC(idx(ix, iy), idx(ix + 1, iy), 0.85, 0.28, 0.86);
-            if (iy + 1 < NY) addC(idx(ix, iy), idx(ix, iy + 1), 0.85, 0.28, 0.86);
-            // Bias fabric shear diagonals: allows realistic diagonal creasing & draping!
+            // Structural woven cloth edges: firm-plush bed/couch pillow body that holds shape while bending naturally
+            if (ix + 1 < NX) addC(idx(ix, iy), idx(ix + 1, iy), 0.90, 0.58, 0.92);
+            if (iy + 1 < NY) addC(idx(ix, iy), idx(ix, iy + 1), 0.90, 0.58, 0.92);
+            // Bias fabric shear diagonals: supportive cross-weave so pillows feel stuffed & firm rather than overly limp
             if (ix + 1 < NX && iy + 1 < NY) {
-              addC(idx(ix, iy), idx(ix + 1, iy + 1), 0.36, 0.05, 0.82);
-              addC(idx(ix + 1, iy), idx(ix, iy + 1), 0.36, 0.05, 0.82);
+              addC(idx(ix, iy), idx(ix + 1, iy + 1), 0.54, 0.24, 0.90);
+              addC(idx(ix + 1, iy), idx(ix, iy + 1), 0.54, 0.24, 0.90);
             }
-            // Plump down-fill loft: ZERO resistance for gentle bends, smooth plump rounding on deep folds (no sharp paper crease!)
-            if (ix + 2 < NX) addC(idx(ix, iy), idx(ix + 2, iy), 0.0, 0.075, 0.82);
-            if (iy + 2 < NY) addC(idx(ix, iy), idx(ix, iy + 2), 0.0, 0.075, 0.82);
+            // Supportive plump down-fill loft: bends softly ~35-50° when held/tossed without folding completely flat!
+            if (ix + 2 < NX) addC(idx(ix, iy), idx(ix + 2, iy), 0.10, 0.28, 0.90);
+            if (iy + 2 < NY) addC(idx(ix, iy), idx(ix, iy + 2), 0.10, 0.28, 0.90);
           }
         }
 
@@ -2969,20 +2969,20 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           const res = collideParticle(pil.pCur[k], pil.pPrev[k], colR);
           if (res.impactSpeed > maxImp) maxImp = res.impactSpeed;
           if (res.impactSpeed > 0.0012) {
-            pil.squish[k] = Math.max(0.34, pil.squish[k] - res.impactSpeed * 24.0);
+            pil.squish[k] = Math.max(0.62, pil.squish[k] - res.impactSpeed * 14.0);
           }
-          // Compute plush target thickness at node k: pinched flat at grip, bulging at hanging bottom, gently compressed when resting on bed/floor!
+          // Compute firm-plush target thickness at node k: gentle corner pinch, mild hanging fullness, subtle resting settle
           let targetSq = 1.0;
           if (isHeld) {
             const ix = Math.floor(k / pil.NY), iy = k % pil.NY;
             const manh = Math.abs(ix - gIx) + Math.abs(iy - gIy);
-            if (manh === 0) targetSq = 0.24;
-            else if (manh === 1) targetSq = 0.58;
-            else if (pil.pCur[k][1] < grab.smoothL[1] - 0.14) targetSq = 1.18;
+            if (manh === 0) targetSq = 0.56;
+            else if (manh === 1) targetSq = 0.80;
+            else if (pil.pCur[k][1] < grab.smoothL[1] - 0.14) targetSq = 1.07;
           } else if (res.hit) {
-            targetSq = 0.76;
+            targetSq = 0.88;
           }
-          pil.squish[k] += (targetSq - pil.squish[k]) * Math.min(1, subDt * 6.5);
+          pil.squish[k] += (targetSq - pil.squish[k]) * Math.min(1, subDt * 7.5);
         }
         if (maxImp / subDt > 1.2 && perfNow - pil.lastFoleyMs > 200) {
           pil.lastFoleyMs = perfNow;
@@ -3708,17 +3708,12 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   let vinylIdx = -1; // -1 = original At the Gates!
   let vinylTex = null;
 
-  // Interactive lamps, ALL ceiling lights, Philips Hue Play bars & real time-of-day lighting simulation
+  // Interactive lamps, ALL ceiling lights, Philips Hue Play bars (simple on/off) & real time-of-day lighting simulation
   const lampState = { living: true, office: true, bedroom: true, happylight: true, bath: true, hall_mirror: true };
   const ceilState = { living: true, office: true, bedroom: true, kitchen_uc: true, kitchen_ceil: false };
-  const HUE_PRESETS = [
-    { name: 'sunset', L: [1.00, 0.48, 0.16], R: [1.00, 0.32, 0.22], inten: 1.95 },
-    { name: 'vapor',  L: [0.18, 0.84, 1.00], R: [0.98, 0.22, 0.76], inten: 2.05 },
-    { name: 'cozy',   L: [1.00, 0.72, 0.38], R: [1.00, 0.72, 0.38], inten: 1.75 },
-    { name: 'cool',   L: [0.80, 0.90, 1.00], R: [0.80, 0.90, 1.00], inten: 1.75 },
-    { name: 'off',    L: [0.00, 0.00, 0.00], R: [0.00, 0.00, 0.00], inten: 0.00 },
-  ];
-  let hueModeIdx = 0; // Starts in warm Sunset bias wash behind desk monitors!
+  const HUE_WARM_RGB = [1.00, 0.66, 0.34];
+  const HUE_ON_INTEN = 1.85;
+  let hueBarsOn = true; // Simple ON/OFF toggle for twin horizontal Philips Hue Play bars behind desk monitors!
   let timeOfDayMode = 'live'; // 'live' | 'day' | 'dusk' | 'night'
   let echoSwirlUntil = 0;
   let presence = null;
@@ -3730,31 +3725,32 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   }
 
   function applyHueState() {
-    const p = HUE_PRESETS[hueModeIdx];
-    const on = p.inten > 0.01;
+    const on = hueBarsOn;
+    const inten = on ? HUE_ON_INTEN : 0.0;
+    const [r, g, b] = HUE_WARM_RGB;
     if (practicalLightsRoot) {
       const lEnt = practicalLightsRoot.findByName('hue-bar-L');
       const rEnt = practicalLightsRoot.findByName('hue-bar-R');
       if (lEnt && lEnt.light) {
-        lEnt.light.color = new pc.Color(p.L[0], p.L[1], p.L[2]);
-        lEnt.light.intensity = p.inten;
+        lEnt.light.color = new pc.Color(r, g, b);
+        lEnt.light.intensity = inten;
       }
       if (rEnt && rEnt.light) {
-        rEnt.light.color = new pc.Color(p.R[0], p.R[1], p.R[2]);
-        rEnt.light.intensity = p.inten;
+        rEnt.light.color = new pc.Color(r, g, b);
+        rEnt.light.intensity = inten;
       }
     }
     const mL = mats.get('mat_hue_bar_L');
     const mR = mats.get('mat_hue_bar_R');
-    if (mL) { mL.emissive.set(on ? p.L[0] * 1.15 : 0.0, on ? p.L[1] * 1.15 : 0.0, on ? p.L[2] * 1.15 : 0.0); mL.update(); }
-    if (mR) { mR.emissive.set(on ? p.R[0] * 1.15 : 0.0, on ? p.R[1] * 1.15 : 0.0, on ? p.R[2] * 1.15 : 0.0); mR.update(); }
+    if (mL) { mL.emissive.set(on ? r * 1.15 : 0.0, on ? g * 1.15 : 0.0, on ? b * 1.15 : 0.0); mL.update(); }
+    if (mR) { mR.emissive.set(on ? r * 1.15 : 0.0, on ? g * 1.15 : 0.0, on ? b * 1.15 : 0.0); mR.update(); }
   }
 
-  function cycleHueBars() {
-    hueModeIdx = (hueModeIdx + 1) % HUE_PRESETS.length;
+  function toggleHueBars() {
+    hueBarsOn = !hueBarsOn;
     sound.playFoley('switch');
     applyHueState();
-    return `philips hue play bars · ${HUE_PRESETS[hueModeIdx].name}`;
+    return `philips hue bars · ${hueBarsOn ? 'on' : 'off'}`;
   }
 
   function setTimeOfDayMode(mode) {
@@ -3821,7 +3817,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     return (
       ceilState.living || ceilState.office || ceilState.bedroom || ceilState.kitchen_uc || ceilState.kitchen_ceil ||
       lampState.living || lampState.office || lampState.bedroom || lampState.happylight || lampState.bath || lampState.hall_mirror ||
-      HUE_PRESETS[hueModeIdx].inten > 0.01
+      hueBarsOn
     );
   }
 
@@ -3839,7 +3835,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     if (lampState.happylight) onCount += 0.4;
     if (lampState.bath) onCount += 0.6;
     if (lampState.hall_mirror) onCount += 0.6;
-    if (HUE_PRESETS[hueModeIdx].inten > 0.01) onCount += 1.0;
+    if (hueBarsOn) onCount += 1.0;
     return Math.min(1.0, onCount / total);
   }
 
@@ -3856,7 +3852,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       lampState[k] = turnOn;
       applyLampVisual(k, turnOn);
     }
-    hueModeIdx = turnOn ? 0 : (HUE_PRESETS.length - 1);
+    hueBarsOn = turnOn;
     applyHueState();
     return turnOn ? 'all room lights · on' : 'all room lights · off (electronics only)';
   }
@@ -4007,8 +4003,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     { id: 'office_lamp', label: 'click · toggle office floor lamp', posW: toW(1.75, 1.44, -1.11), radius: 0.24, maxDist: 4.5 },
     { id: 'bedroom_lamp', label: 'click · toggle bedroom corner lamp', posW: toW(7.66, 0.92, 1.50), radius: 0.22, maxDist: 4.5 },
     { id: 'happylight', label: 'click · toggle verilux happylight', posW: toW(3.70, 0.89, -0.80), radius: 0.20, maxDist: 4.0 },
-    { id: 'hue_bars', label: 'click · cycle philips hue play bars', posW: toW(2.58, 0.90, -1.23), radius: 0.16, maxDist: 4.0 },
-    { id: 'hue_bars', label: 'click · cycle philips hue play bars', posW: toW(3.34, 0.90, -1.23), radius: 0.16, maxDist: 4.0 },
+    { id: 'hue_bars', label: 'click · toggle philips hue bars', posW: toW(2.74, 0.77, -1.24), radius: 0.16, maxDist: 4.0 },
+    { id: 'hue_bars', label: 'click · toggle philips hue bars', posW: toW(3.30, 0.77, -1.24), radius: 0.16, maxDist: 4.0 },
     { id: 'bath_lamp', label: 'click · toggle bathroom vanity light', posW: toW(0.24, 2.02, -1.04), radius: 0.26, maxDist: 3.6 },
     { id: 'hall_mirror_lamp', label: 'click · toggle hallway mirror led', posW: toW(0.10, 1.24, 0.32), radius: 0.15, maxDist: 3.6 },
     { id: 'echo_dot', label: 'click · ping amazon echo dot', posW: toW(7.575, 0.81, 1.385), radius: 0.16, maxDist: 3.8 },
@@ -4100,7 +4096,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     if (item.id === 'happylight') return toggleLamp('happylight');
     if (item.id === 'bath_lamp') return toggleLamp('bath');
     if (item.id === 'hall_mirror_lamp') return toggleLamp('hall_mirror');
-    if (item.id === 'hue_bars') return cycleHueBars();
+    if (item.id === 'hue_bars') return toggleHueBars();
     if (item.id === 'ceil_living') return toggleCeilingLight('living');
     if (item.id === 'ceil_office') return toggleCeilingLight('office');
     if (item.id === 'ceil_bedroom') return toggleCeilingLight('bedroom');
@@ -4507,7 +4503,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     cycleFan,
     toggleCeilingLight,
     toggleLamp,
-    cycleHueBars,
+    toggleHueBars,
+    cycleHueBars: toggleHueBars,
     toggleAllRoomLights,
     setTimeOfDayMode,
     toggleMirrors: () => {
@@ -4556,7 +4553,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       sidewalkWalkers: sidewalkWalkers.count(),
       sunClockHands: Boolean(sunBase.h && sunBase.m && sunBase.s),
       fanSpeed: ['off', 'lazy', 'breezy'][fanSpeedMode],
-      hueMode: HUE_PRESETS[hueModeIdx].name,
+      hueBarsOn,
+      hueMode: hueBarsOn ? 'on' : 'off',
       timeOfDay: timeOfDayMode,
       anyRoomLightOn: anyRoomLightOn(),
       lamps: { ...lampState },

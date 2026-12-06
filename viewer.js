@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live21';
+import { createLiveWorld } from './live_world.js?v=live22';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -1083,9 +1083,9 @@ function ensurePracticalRoomLights() {
       ['ceil-bedroom',       6.20, 2.30,  0.25, 1.00, 0.91, 0.76, 0.76, 5.8],
       ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.82, 0.56, 0.66, 4.4],
       ['day-bedroom-win',    7.45, 1.65,  0.05, 0.96, 0.98, 1.00, 0.26, 4.8],
-      // 2) Twin Philips Hue Play Light Bars behind office monitors washing the North wall & Micah Ulrich wall flag!
-      ['hue-bar-L',          2.58, 1.18, -1.04, 1.00, 0.50, 0.18, 1.90, 4.4],
-      ['hue-bar-R',          3.34, 1.18, -1.04, 1.00, 0.36, 0.24, 1.90, 4.4],
+      // 2) Twin horizontal Philips Hue Play Light Bars laying flat behind office monitors washing the North wall & Micah Ulrich wall flag!
+      ['hue-bar-L',          2.74, 1.06, -1.06, 1.00, 0.66, 0.34, 1.85, 4.4],
+      ['hue-bar-R',          3.30, 1.06, -1.06, 1.00, 0.66, 0.34, 1.85, 4.4],
       // 3) Real Electronics Lights (the ONLY lights left glowing when all room lights are off at night!)
       ['elec-tv',           -5.16, 1.02, -0.42, 0.48, 0.72, 1.00, 0.34, 4.8],
       ['elec-monitors',      3.02, 1.08, -0.78, 0.80, 0.88, 1.00, 0.32, 3.2],
@@ -1154,7 +1154,7 @@ async function setViewMode(mode) {
     }
   } else if (mode === 'mesh' && !meshEntity) {
     const rawMeshUrl = (sceneConfig && sceneConfig.meshUrl) || './assets/apartment_mesh.glb';
-    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass155` : `${rawMeshUrl}?v=pass155`;
+    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass156` : `${rawMeshUrl}?v=pass156`;
     if (await urlExists(rawMeshUrl)) {
       setLoading(true, 'loading solid 3d mesh…', 45);
       try {
@@ -1174,7 +1174,7 @@ async function setViewMode(mode) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
     const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass155` : `${rawHybridUrl}?v=pass155`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass156` : `${rawHybridUrl}?v=pass156`;
     setLoading(true, 'loading 4k apartment twin…', 40);
     try {
       if (await urlExists(rawHybridUrl)) {
@@ -1603,9 +1603,10 @@ function bindUiControls() {
       fanBtn.classList.toggle('active', dbg.fanSpeed !== 'off');
     }
     const hueBtn = document.getElementById('btn-hue-bars');
-    if (hueBtn && dbg.hueMode) {
-      hueBtn.textContent = `hue: ${dbg.hueMode}`;
-      hueBtn.classList.toggle('active', dbg.hueMode !== 'off');
+    if (hueBtn) {
+      const on = Boolean(dbg.hueBarsOn);
+      hueBtn.textContent = 'hue bars';
+      hueBtn.classList.toggle('active', on);
     }
     const allBtn = document.getElementById('btn-all-lights');
     if (allBtn) {
@@ -1638,7 +1639,7 @@ function bindUiControls() {
   if (btnHueBars) {
     btnHueBars.addEventListener('click', () => {
       if (!liveWorld) return;
-      showToast(liveWorld.cycleHueBars());
+      showToast(liveWorld.toggleHueBars());
       syncLightMenuButtons();
     });
   }
