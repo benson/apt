@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live14';
+import { createLiveWorld } from './live_world.js?v=live16';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -216,11 +216,11 @@ function setInteractPrompt(item) {
 
 function updateHintLine() {
   if (state.navMode === 'orbit') {
-    els.hintLine.textContent = 'drag to orbit · right-drag to pan · scroll to zoom · click tv/lamps/echo/vinyl';
+    els.hintLine.textContent = 'drag to orbit · right-drag pan · click switches/tv/site links · drag pillows · kick ball';
   } else if (state.pointerLocked) {
-    els.hintLine.textContent = 'flying drone · mouse to steer · wasd move · space/q up & down · click reticle to interact · esc exit';
+    els.hintLine.textContent = 'flying drone · mouse steer · wasd move · space/q up & down · click reticle to interact · esc exit';
   } else {
-    els.hintLine.textContent = 'click viewport to fly drone · wasd move · space/q up & down · click tv/lamps/echo/vinyl';
+    els.hintLine.textContent = 'click viewport to fly drone · wasd move · click switches/tv/site links · drag pillows · kick ball';
   }
 }
 
@@ -1067,14 +1067,18 @@ function ensurePracticalRoomLights() {
     practicalLightsRoot = new pc.Entity('practical-room-lights');
     app.root.addChild(practicalLightsRoot);
     const specs = [
-      // [name, localU, localY, localW, r, g, b, intensity, range] — 9 non-overlapping room lights for locked 60+ FPS!
+      // [name, localU, localY, localW, r, g, b, intensity, range] — controllable room lamps + ceiling fixtures!
       ['lamp-living-west',  -5.45, 1.56,  0.85, 1.00, 0.89, 0.72, 0.48, 4.4],
+      ['ceil-living',       -4.75, 2.30,  0.20, 1.00, 0.93, 0.80, 0.42, 5.2],
       ['day-living-win',    -5.80, 1.70, -0.05, 0.96, 0.98, 1.00, 0.26, 4.4],
-      ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.94, 0.82, 0.38, 3.6],
+      ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.94, 0.82, 0.42, 3.6],
+      ['ceil-kitchen',      -2.05, 2.58, -0.15, 1.00, 0.95, 0.86, 0.00, 4.2], // Off by default (user uses under-cabinet lights!)
       ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.95, 0.86, 0.32, 2.8],
       ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.98, 0.94, 0.32, 2.8],
       ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.88, 0.68, 0.38, 3.8],
+      ['ceil-office',        2.76, 2.30, -0.10, 1.00, 0.93, 0.80, 0.36, 4.6],
       ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.94, 0.84, 0.22, 3.2],
+      ['ceil-bedroom',       6.20, 2.30,  0.25, 1.00, 0.92, 0.78, 0.34, 4.8],
       ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.84, 0.60, 0.40, 3.6],
       ['day-bedroom-win',    7.45, 1.65,  0.05, 0.96, 0.98, 1.00, 0.24, 4.2],
     ];
@@ -1139,7 +1143,7 @@ async function setViewMode(mode) {
     }
   } else if (mode === 'mesh' && !meshEntity) {
     const rawMeshUrl = (sceneConfig && sceneConfig.meshUrl) || './assets/apartment_mesh.glb';
-    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass149` : `${rawMeshUrl}?v=pass149`;
+    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass151` : `${rawMeshUrl}?v=pass151`;
     if (await urlExists(rawMeshUrl)) {
       setLoading(true, 'loading solid 3d mesh…', 45);
       try {
@@ -1159,7 +1163,7 @@ async function setViewMode(mode) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
     const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass149` : `${rawHybridUrl}?v=pass149`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass151` : `${rawHybridUrl}?v=pass151`;
     setLoading(true, 'loading 4k apartment twin…', 40);
     try {
       if (await urlExists(rawHybridUrl)) {
@@ -1569,6 +1573,41 @@ function bindUiControls() {
       showToast(state.wallCollision ? 'solid wall collisions on' : 'noclip mode (fly through walls)');
     });
   }
+
+  // Ceiling lights & fan speed controls inside Menu drawer (kept synced with 3D switch clicks!)
+  const syncLightMenuButtons = () => {
+    if (!liveWorld) return;
+    const dbg = liveWorld.getDebugState();
+    document.querySelectorAll('[data-ceil]').forEach((btn) => {
+      const key = btn.dataset.ceil;
+      if (dbg.ceilLights && key in dbg.ceilLights) {
+        btn.classList.toggle('active', Boolean(dbg.ceilLights[key]));
+      }
+    });
+    const fanBtn = document.getElementById('btn-fan-speed');
+    if (fanBtn && dbg.fanSpeed) {
+      fanBtn.textContent = `fan: ${dbg.fanSpeed}`;
+      fanBtn.classList.toggle('active', dbg.fanSpeed !== 'off');
+    }
+  };
+  document.querySelectorAll('[data-ceil]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!liveWorld) return;
+      const msg = liveWorld.toggleCeilingLight(btn.dataset.ceil);
+      if (msg) showToast(msg);
+      syncLightMenuButtons();
+    });
+  });
+  const btnFanSpeed = document.getElementById('btn-fan-speed');
+  if (btnFanSpeed) {
+    btnFanSpeed.addEventListener('click', () => {
+      if (!liveWorld) return;
+      const spd = liveWorld.cycleFan();
+      showToast(`ceiling fans · ${spd}`);
+      syncLightMenuButtons();
+    });
+  }
+  setInterval(syncLightMenuButtons, 750);
 }
 
 function updateLoop(dt) {
