@@ -2,10 +2,10 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>apartment — benson perry</title>
   <meta name="description" content="interactive live 3d twin of my brooklyn apartment." />
-  <link rel="stylesheet" href="./style.css?v=live5" />
+  <link rel="stylesheet" href="./style.css?v=live6" />
   <script>
     // Sync light/dark theme before first paint (matches bensonperry.com)
     (function () {
@@ -40,9 +40,9 @@
     <!-- Top-left editorial header matching bensonperry.com -->
     <header class="hud-header">
       <div class="brand-row">
-        <a class="back-link" href="/" title="back to bensonperry.com">← benson perry</a>
+        <a class="back-link" href="/" title="back to bensonperry.com">← <span class="brand-full">benson perry</span><span class="brand-short">benson</span></a>
         <span class="sep">/</span>
-        <h1 class="page-title">apartment</h1>
+        <h1 class="page-title"><span class="brand-full">apartment</span><span class="brand-short">apt</span></h1>
         <span id="presence-pill" class="presence-pill hidden" title="live pc status"></span>
       </div>
       <p class="hint-line" id="hint-line">
@@ -63,9 +63,10 @@
       </button>
     </div>
 
-    <!-- Compact collapsible Menu drawer (hidden by default) -->
+    <!-- Compact collapsible Menu drawer (bottom sheet on phones, top-right drawer on desktop) -->
     <aside id="fidelity-panel" class="panel collapsed" aria-label="view and navigation controls">
-      <div class="panel-section">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="panel-section view-mode-section">
         <div class="section-label">view mode</div>
         <div class="preset-row" role="group" aria-label="scene representation">
           <button class="seg-btn active" data-mode="sim" type="button">hybrid 4k</button>
@@ -75,11 +76,14 @@
       </div>
 
       <div class="panel-section">
-        <div class="section-label">navigation &amp; walls</div>
+        <div class="section-label">navigation &amp; room</div>
         <div class="preset-row" role="group" aria-label="camera mode">
           <button class="seg-btn active" data-nav="drone" type="button">drone fly</button>
           <button class="seg-btn" data-nav="orbit" type="button">orbit</button>
           <button class="seg-btn active" id="btn-collide" type="button" title="prevent flying through walls">walls on</button>
+        </div>
+        <div class="preset-row" style="margin-top:6px" role="group" aria-label="room actions">
+          <button class="seg-btn" id="btn-reset-room" type="button" title="reset pillows, ball, chair &amp; blinds">reset room</button>
         </div>
       </div>
 
@@ -110,17 +114,24 @@
 
       <div class="panel-section panel-footer">
         <div id="stats-line" class="mono stats-line">-- fps · --</div>
-        <div class="shortcuts-note">click/g grab · lmb throw · rmb drop · r reset · t tidbyt · f fan · m mirrors</div>
+        <div class="shortcuts-note shortcuts-desktop">click/g grab · lmb throw · rmb drop · r reset · t tidbyt · f fan · m mirrors</div>
+        <div class="shortcuts-note shortcuts-touch">drag to look · pinch or hold ↑↓ to move · tap switches, tv, blinds &amp; ball</div>
       </div>
     </aside>
 
-    <!-- Bottom-left room bookmarks -->
+    <!-- Subtle one-handed forward/back glide controls (touch / phone only) -->
+    <div id="touch-move-pad" class="touch-move-pad" aria-label="touch movement controls">
+      <button class="touch-move-btn" id="btn-touch-fwd" data-touch-move="fwd" type="button" aria-label="move forward">↑</button>
+      <button class="touch-move-btn" id="btn-touch-back" data-touch-move="back" type="button" aria-label="move backward">↓</button>
+    </div>
+
+    <!-- Bottom room bookmarks (wraps on desktop, single-row swipeable rail on phones) -->
     <nav id="bookmarks-bar" class="bookmarks-bar" aria-label="room viewpoints"></nav>
 
     <!-- Toast notification -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./viewer.js?v=live30"></script>
+  <script type="module" src="./viewer.js?v=live31"></script>
 </body>
 </html>

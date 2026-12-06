@@ -1,5 +1,9 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live30';
+import { createLiveWorld } from './live_world.js?v=live31';
+
+const isCoarsePointer = () => Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+const isMobileViewport = () => isCoarsePointer() || window.innerWidth <= 768;
+const getResponsiveFov = () => (window.innerWidth <= 640 && window.innerHeight > window.innerWidth ? 74 : 65);
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -41,10 +45,12 @@ const state = {
   wallCollision: true,
   navMode: 'drone', // 'drone' | 'orbit'
   moveSpeed: 1.0,
-  dpr: 1.35,
+  dpr: isMobileViewport() ? Math.min(window.devicePixelRatio || 1, 1.35) : 1.35,
   lodScale: 1.8,
-  fov: 65,
+  fov: getResponsiveFov(),
   budget: 2_000_000,
+  touchThrust: 0,
+  touchTap: null,
   // Camera pose & smooth drone gimbal targets
   pos: new pc.Vec3(-1.25, 1.55, 1.85),
   vel: new pc.Vec3(0, 0, 0),
@@ -199,7 +205,7 @@ function updatePresencePill(p) {
     label = 'at desk';
     els.presencePill.classList.add('is-online');
   }
-  els.presencePill.innerHTML = `<span class="presence-dot" aria-hidden="true"></span>${label}`;
+  els.presencePill.innerHTML = `<span class="presence-dot" aria-hidden="true"></span><span class="presence-text">${label}</span>`;
 }
 
 function setInteractPrompt(item) {
@@ -239,7 +245,7 @@ function setNavMode(mode) {
 
 async function loadCollisionGrid(url) {
   try {
-    const bust = url.includes('?') ? `${url}&v=pass141` : `${url}?v=pass141`;
+    const bust = url.includes('?') ? `${url}&v=live31` : `${url}?v=live31`;
     const res = await fetch(bust, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
@@ -1174,7 +1180,7 @@ async function setViewMode(mode) {
     }
   } else if (mode === 'mesh' && !meshEntity) {
     const rawMeshUrl = (sceneConfig && sceneConfig.meshUrl) || './assets/apartment_mesh.glb';
-    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass160` : `${rawMeshUrl}?v=pass160`;
+    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=live31` : `${rawMeshUrl}?v=live31`;
     if (await urlExists(rawMeshUrl)) {
       setLoading(true, 'loading solid 3d mesh…', 45);
       try {
@@ -1194,7 +1200,7 @@ async function setViewMode(mode) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
     const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass160` : `${rawHybridUrl}?v=pass160`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live31` : `${rawHybridUrl}?v=live31`;
     setLoading(true, 'loading 4k apartment twin…', 40);
     try {
       if (await urlExists(rawHybridUrl)) {
@@ -1296,6 +1302,9 @@ function renderBookmarks(bookmarks) {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.bookmark-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
+      if (isMobileViewport() && btn.scrollIntoView) {
+        btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
       setCameraPose(bm.position, bm.target, false);
     });
     els.bookmarksBar.appendChild(btn);
@@ -1326,11 +1335,22 @@ function bindInputEvents() {
     state.tween = null;
 
     if (e.pointerType === 'touch') {
+      // Auto-dismiss mobile bottom sheet when tapping the 3D scene
+      if (isMobileViewport() && els.fidelityPanel && !els.fidelityPanel.classList.contains('collapsed')) {
+        els.fidelityPanel.classList.add('collapsed');
+        document.body.classList.remove('menu-open');
+        els.fidelityToggle?.setAttribute('aria-expanded', 'false');
+      }
       canvas.setPointerCapture(e.pointerId);
       state.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (state.touches.size === 2) {
-        const pts = [...state.touches.values()];
-        state.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (state.touches.size === 1) {
+        state.touchTap = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, multi: false };
+      } else {
+        if (state.touchTap) state.touchTap.multi = true;
+        if (state.touches.size === 2) {
+          const pts = [...state.touches.values()];
+          state.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        }
       }
       return;
     }
@@ -1402,11 +1422,15 @@ function bindInputEvents() {
       state.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (state.touches.size === 1) {
-        steerCamera(dx, dy);
+        if (state.touchTap && Math.hypot(e.clientX - state.touchTap.x, e.clientY - state.touchTap.y) > 9) {
+          state.touchTap.moved = true;
+        }
+        steerCamera(dx * 1.15, dy * 1.15);
       } else if (state.touches.size === 2) {
+        if (state.touchTap) state.touchTap.multi = true;
         const pts = [...state.touches.values()];
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        const delta = (dist - state.lastPinchDist) * 0.014 * state.moveSpeed;
+        const delta = (dist - state.lastPinchDist) * 0.016 * state.moveSpeed;
         state.lastPinchDist = dist;
         dollyCamera(delta);
       }
@@ -1453,6 +1477,25 @@ function bindInputEvents() {
   const endPointer = (e) => {
     state.touches.delete(e.pointerId);
     if (state.touches.size < 2) state.lastPinchDist = 0;
+    if (e.pointerType === 'touch') {
+      const tap = state.touchTap;
+      if (state.touches.size === 0) state.touchTap = null;
+      if (
+        tap &&
+        !tap.moved &&
+        !tap.multi &&
+        performance.now() - tap.t < 320 &&
+        state.viewMode === 'sim' &&
+        liveWorld
+      ) {
+        if (liveWorld.isDraggingPillow()) {
+          liveWorld.throwHeldPillow(state.vel);
+        } else {
+          liveWorld.interactScreen(e.clientX, e.clientY, state.vel);
+        }
+      }
+      return;
+    }
     if (state.draggingPillow) {
       state.draggingPillow = false;
       canvas.style.cursor = '';
@@ -1579,6 +1622,15 @@ function bindUiControls() {
     syncThemeButton();
   });
 
+  const syncSoundLabel = (on) => {
+    if (!els.soundToggle) return;
+    const compact = window.innerWidth <= 640;
+    els.soundToggle.textContent = on ? (compact ? 'sound on' : 'sound on') : (compact ? 'sound' : 'sound off');
+    els.soundToggle.setAttribute('aria-pressed', String(on));
+    els.soundToggle.classList.toggle('active', on);
+  };
+  syncSoundLabel(false);
+
   if (els.soundToggle) {
     els.soundToggle.addEventListener('click', () => {
       if (!liveWorld) {
@@ -1586,17 +1638,43 @@ function bindUiControls() {
         return;
       }
       const on = liveWorld.toggleSound();
-      els.soundToggle.textContent = on ? 'sound on' : 'sound off';
-      els.soundToggle.setAttribute('aria-pressed', String(on));
-      els.soundToggle.classList.toggle('active', on);
+      syncSoundLabel(on);
       showToast(on ? 'spatial room audio on' : 'spatial room audio muted');
     });
   }
 
   els.fidelityToggle.addEventListener('click', () => {
     const collapsed = els.fidelityPanel.classList.toggle('collapsed');
+    document.body.classList.toggle('menu-open', !collapsed);
     els.fidelityToggle.setAttribute('aria-expanded', String(!collapsed));
   });
+
+  // One-handed mobile forward/back touch glide buttons
+  document.querySelectorAll('[data-touch-move]').forEach((btn) => {
+    const dir = btn.dataset.touchMove === 'fwd' ? 1 : -1;
+    const startMove = (e) => {
+      e.preventDefault();
+      state.tween = null;
+      state.touchThrust = dir;
+      btn.classList.add('active');
+    };
+    const stopMove = () => {
+      if (state.touchThrust === dir) state.touchThrust = 0;
+      btn.classList.remove('active');
+    };
+    btn.addEventListener('pointerdown', startMove);
+    btn.addEventListener('pointerup', stopMove);
+    btn.addEventListener('pointercancel', stopMove);
+    btn.addEventListener('pointerleave', stopMove);
+  });
+
+  const btnResetRoom = document.getElementById('btn-reset-room');
+  if (btnResetRoom) {
+    btnResetRoom.addEventListener('click', () => {
+      if (!liveWorld) return;
+      liveWorld.resetPillows();
+    });
+  }
 
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => setNavMode(btn.dataset.nav));
@@ -1738,8 +1816,8 @@ function updateLoop(dt) {
   const right = getRightVec();
   let strafeInput = 0;
 
-  if (state.keys.has('w') || state.keys.has('arrowup')) move.add(fwd);
-  if (state.keys.has('s') || state.keys.has('arrowdown')) move.sub(fwd);
+  if (state.keys.has('w') || state.keys.has('arrowup') || state.touchThrust > 0) move.add(fwd);
+  if (state.keys.has('s') || state.keys.has('arrowdown') || state.touchThrust < 0) move.sub(fwd);
   if (state.keys.has('d') || state.keys.has('arrowright')) {
     move.add(right);
     strafeInput += 1;
@@ -1806,7 +1884,18 @@ async function init() {
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
   app.start();
 
-  window.addEventListener('resize', () => app.resizeCanvas());
+  window.addEventListener('resize', () => {
+    app.resizeCanvas();
+    const nextFov = getResponsiveFov();
+    if (nextFov !== state.fov) {
+      state.fov = nextFov;
+      if (cameraEntity && cameraEntity.camera) cameraEntity.camera.fov = state.fov;
+    }
+    if (els.soundToggle) {
+      const on = els.soundToggle.classList.contains('active');
+      els.soundToggle.textContent = on ? 'sound on' : (window.innerWidth <= 640 ? 'sound' : 'sound off');
+    }
+  });
 
   cameraEntity = new pc.Entity('main-camera');
   cameraEntity.addComponent('camera', {

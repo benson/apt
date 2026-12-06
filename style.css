@@ -41,12 +41,30 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: var(--canvas-bg);
   color: var(--ink);
   font-family: "Times New Roman", Times, Georgia, serif;
   text-transform: lowercase;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.brand-short {
+  display: none;
+}
+
+.sheet-handle {
+  display: none;
+}
+
+.shortcuts-touch {
+  display: none;
+}
+
+.touch-move-pad {
+  display: none;
 }
 
 .mono {
@@ -526,26 +544,233 @@ input[type="range"]::-moz-range-thumb {
   pointer-events: none;
 }
 
+@media (pointer: coarse), (max-width: 768px) {
+  .shortcuts-desktop {
+    display: none;
+  }
+  .shortcuts-touch {
+    display: block;
+  }
+  .touch-move-pad {
+    position: fixed;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(60px + env(safe-area-inset-bottom));
+    z-index: 21;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: opacity 0.16s ease, transform 0.16s ease;
+  }
+  body.menu-open .touch-move-pad {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(6px);
+  }
+  .touch-move-btn {
+    appearance: none;
+    width: 42px;
+    height: 42px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 1.05rem;
+    line-height: 1;
+    color: var(--ink);
+    background: var(--pill-bg);
+    border: 1px solid var(--panel-border);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+    transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+  }
+  .touch-move-btn.active {
+    background: var(--seg-active-bg);
+    color: var(--seg-active-ink);
+    border-color: var(--seg-active-bg);
+    transform: scale(0.94);
+  }
+}
+
 @media (max-width: 640px) {
+  .brand-full {
+    display: none;
+  }
+  .brand-short {
+    display: inline;
+  }
   .hud-header {
-    top: 14px;
-    left: 14px;
+    top: calc(10px + env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
+    max-width: calc(100vw - 190px);
+  }
+  .brand-row {
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    min-height: 34px;
+    white-space: nowrap;
+    flex-wrap: nowrap;
+  }
+  .back-link {
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+  .sep {
+    font-size: 0.82rem;
+  }
+  .page-title {
+    font-size: 0.92rem;
+    white-space: nowrap;
+  }
+  .presence-pill {
+    margin-left: 3px;
+    padding-left: 6px;
+    gap: 0;
+  }
+  .presence-pill .presence-text {
+    display: none;
   }
   .hint-line {
     display: none;
   }
   .hud-top-right {
-    top: 14px;
-    right: 14px;
+    top: calc(10px + env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    gap: 5px;
   }
+  .pill-btn {
+    min-height: 34px;
+    padding: 6px 10px;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+  /* Mobile Menu as a sleek native-feeling bottom sheet */
   .panel {
-    top: 56px;
-    right: 14px;
-    width: calc(100vw - 28px);
-    max-width: 300px;
+    top: auto;
+    left: max(10px, env(safe-area-inset-left));
+    right: max(10px, env(safe-area-inset-right));
+    bottom: calc(56px + env(safe-area-inset-bottom));
+    width: auto;
+    max-width: none;
+    max-height: min(62dvh, 470px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 16px;
+    padding: 10px 14px 14px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.36);
+  }
+  .panel.collapsed {
+    transform: translateY(14px);
+  }
+  .sheet-handle {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--track-bg);
+    margin: 0 auto 10px;
+  }
+  .view-mode-section {
+    display: none;
+  }
+  .panel-section + .panel-section {
+    margin-top: 11px;
+    padding-top: 10px;
+  }
+  .seg-btn {
+    min-height: 36px;
+    padding: 7px 6px;
+    font-size: 0.84rem;
+    border-radius: 8px;
+  }
+  /* Sleek single-row horizontally scrollable room rail (never 3 stacked rows!) */
+  .bookmarks-bar {
+    left: 0;
+    right: 0;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    max-width: 100vw;
+    padding: 0 12px;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  }
+  .bookmarks-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .bookmark-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 36px;
+    padding: 7px 14px;
+    font-size: 0.85rem;
+    scroll-snap-align: center;
+  }
+  .interact-prompt {
+    top: calc(54px + env(safe-area-inset-top));
+    font-size: 0.78rem;
+  }
+}
+
+@media (max-height: 460px) and (pointer: coarse) {
+  .hud-header {
+    top: 8px;
+    left: max(10px, env(safe-area-inset-left));
+  }
+  .hud-top-right {
+    top: 8px;
+    right: max(10px, env(safe-area-inset-right));
+    gap: 5px;
+  }
+  .hint-line {
+    display: none;
   }
   .bookmarks-bar {
-    left: 14px;
-    bottom: 14px;
+    left: 0;
+    right: 0;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    max-width: 100vw;
+    padding: 0 max(12px, env(safe-area-inset-left));
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .bookmarks-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .bookmark-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 5px 12px;
+    font-size: 0.82rem;
+  }
+  .panel {
+    top: 48px;
+    bottom: 52px;
+    right: max(10px, env(safe-area-inset-right));
+    left: auto;
+    width: 280px;
+    max-height: calc(100dvh - 104px);
+    overflow-y: auto;
+    border-radius: 12px;
+  }
+  .touch-move-pad {
+    bottom: calc(52px + env(safe-area-inset-bottom));
+    flex-direction: row;
+    gap: 6px;
+  }
+  .touch-move-btn {
+    width: 38px;
+    height: 38px;
   }
 }

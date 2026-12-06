@@ -1649,7 +1649,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
 
   const qp = new URLSearchParams(window.location.search);
   const bVar = qp.get('bensonVar');
-  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live30';
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live31';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -1737,17 +1737,21 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
   const kUp = [sY * sX, cX, cY * sX];
   const kRight = [-cY, 0, sY];
 
+  const isMobile = (typeof window !== 'undefined') && (
+    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+    window.innerWidth <= 768
+  );
   const specs = [
-    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: 1536, resH: 3072 },
-    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: 1536, resH: 1536 },
-    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: 1536, resH: 3072 },
-    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: 768, resH: 3072 },
+    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: isMobile ? 640 : 1536, resH: isMobile ? 1280 : 3072 },
+    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: isMobile ? 640 : 1536, resH: isMobile ? 640 : 1536 },
+    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: isMobile ? 640 : 1536, resH: isMobile ? 1280 : 3072 },
+    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: isMobile ? 384 : 768, resH: isMobile ? 1280 : 3072 },
   ];
 
   const worldLayer = app.scene.layers.getLayerByName('World');
   const mirrorLayers = worldLayer ? [worldLayer.id, droneLayerId] : [droneLayerId];
   const rtFlipV = !device.isWebGPU;
-  const msaaSamples = Math.min(4, device.maxSamples || 4);
+  const msaaSamples = isMobile ? 1 : Math.min(4, device.maxSamples || 4);
 
   const mirrors = [];
   for (const sp of specs) {
@@ -4848,8 +4852,20 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     s: sunHands.s ? captureBase(sunHands.s) : null,
   };
   const fanBases = fanNodes.map(captureBase);
+  for (const fn of fanNodes) {
+    const rcs = fn.render ? [fn.render] : fn.findComponents('render');
+    for (const rc of rcs) {
+      rc.castShadows = true;
+    }
+  }
+  const isMobileGpu = (typeof window !== 'undefined') && (
+    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+    window.innerWidth <= 768
+  );
   let fanAngle = 0;
   let fanSpeedMode = 1;
+  let lastFanShadowMs = 0;
+  const tmpCamLocal = [0, 0, 0];
   function cycleFan() {
     fanSpeedMode = (fanSpeedMode + 1) % 3;
     return ['off', 'lazy', 'breezy'][fanSpeedMode];
@@ -5220,7 +5236,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       }
     }
 
-    // F) Ceiling fan rotation
+    // F) Ceiling fan rotation + live spinning ceiling fan shadows!
     if (fanBases.length > 0 && fanSpeedMode > 0) {
       const degPerSec = fanSpeedMode === 1 ? 38.0 : 125.0;
       fanAngle = (fanAngle + degPerSec * safeDt) % 360.0;
@@ -5228,6 +5244,18 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         fb.tmpQ.setFromEulerAngles(0, fanAngle, 0);
         fb.outQ.mul2(fb.baseQ, fb.tmpQ);
         fb.ent.setLocalRotation(fb.outQ);
+      }
+      // Dynamically refresh the active room ceiling light's shadow map so spinning blades cast live rotating shadows!
+      const shadowIntervalMs = isMobileGpu ? 60 : (fanSpeedMode === 2 ? 20 : 33);
+      if (practicalLightsRoot && cameraEntity && perfNow - lastFanShadowMs >= shadowIntervalMs) {
+        lastFanShadowMs = perfNow;
+        toL(cameraEntity.getPosition(), tmpCamLocal);
+        const cu = tmpCamLocal[0];
+        const activeFanLights = [];
+        if (cu < 0.8) activeFanLights.push('ceil-living');
+        if (cu >= 0.4 && cu < 4.9) activeFanLights.push('ceil-office');
+        if (cu >= 3.9) activeFanLights.push('ceil-bedroom');
+        if (activeFanLights.length > 0) refreshRoomShadows(activeFanLights);
       }
     }
 
@@ -5356,7 +5384,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         const active = le.light.intensity > 0.05;
         if (!shadowInitDone.has(nm)) {
           shadowInitDone.add(nm);
-          le.light.shadowResolution = 512;
+          le.light.shadowResolution = isMobileGpu ? 256 : 512;
           le.light.shadowBias = 0.09;
           le.light.normalOffsetBias = 0.025;
           le.light.shadowDistance = 7.0;
@@ -5476,7 +5504,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         const dirToM = tmpToM.sub2(m.centerW, camPos).normalize();
         const lookDot = forward.dot(dirToM);
         // Wide FOV frustum check (-0.48) + wall occlusion check so a mirror behind a wall in the next room NEVER steals updates!
-        if (dist < 9.5 && lookDot > -0.48 && !isRayBlockedByWall(camPos, dirToM, dist)) {
+        const maxMirrorDist = isMobileGpu ? 6.5 : 9.5;
+        if (dist < maxMirrorDist && lookDot > -0.48 && !isRayBlockedByWall(camPos, dirToM, dist)) {
           positionMirrorCamera(m, camPos);
           m.camEnt.enabled = true;
           m.initialized = true;
