@@ -2385,6 +2385,89 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         const lastNorms = new Array(nP);
         for (let k = 0; k < nP; k++) lastNorms[k] = [0, 1, 0];
 
+        // Precompute each vertex's smooth rest normal in the rest cloth-sheet orthonormal frame `(e0, e1, e2)`
+        // mapped to mesh-local space so `skinPillowMesh` rotates the original smooth normals with ZERO UV-seam faceting!
+        const restNormArr = normArr.length === posArr.length ? new Float32Array(normArr) : new Float32Array(posArr.length);
+        const curNormArr = new Float32Array(restNormArr);
+        const restNormLocal = new Float32Array(posArr.length);
+        const cmRest = new Array(nP);
+        const tmpRW = new pc.Vec3();
+        const tmpRM = new pc.Vec3();
+        for (let k = 0; k < nP; k++) {
+          l2w(pRest[k][0], pRest[k][1], pRest[k][2], tmpRW);
+          invWorldMat.transformPoint(tmpRW, tmpRM);
+          cmRest[k] = [tmpRM.x, tmpRM.y, tmpRM.z];
+        }
+        const computeNodeFrames = (cmPts) => {
+          const fr = new Array(nP);
+          for (let ix = 0; ix < NX; ix++) {
+            const xm = ix > 0 ? ix - 1 : 0;
+            const xp = ix + 1 < NX ? ix + 1 : NX - 1;
+            for (let iy = 0; iy < NY; iy++) {
+              const ym = iy > 0 ? iy - 1 : 0;
+              const yp = iy + 1 < NY ? iy + 1 : NY - 1;
+              const pXm = cmPts[xm * NY + iy], pXp = cmPts[xp * NY + iy];
+              const pYm = cmPts[ix * NY + ym], pYp = cmPts[ix * NY + yp];
+              let ux = pXp[0] - pXm[0], uy = pXp[1] - pXm[1], uz = pXp[2] - pXm[2];
+              const uLen = Math.hypot(ux, uy, uz) || 1.0;
+              ux /= uLen; uy /= uLen; uz /= uLen;
+              const dvx = pYp[0] - pYm[0], dvy = pYp[1] - pYm[1], dvz = pYp[2] - pYm[2];
+              let nx = uy * dvz - uz * dvy;
+              let ny = uz * dvx - ux * dvz;
+              let nz = ux * dvy - uy * dvx;
+              const nLen = Math.hypot(nx, ny, nz);
+              const k = ix * NY + iy;
+              if (nLen > 1e-6) {
+                nx /= nLen; ny /= nLen; nz /= nLen;
+              } else {
+                nx = lastNorms[k][0]; ny = lastNorms[k][1]; nz = lastNorms[k][2];
+              }
+              // Orthonormal bitangent `v = n x u`
+              const vx = ny * uz - nz * uy;
+              const vy = nz * ux - nx * uz;
+              const vz = nx * uy - ny * ux;
+              fr[k] = [ux, uy, uz, vx, vy, vz, nx, ny, nz];
+            }
+          }
+          return fr;
+        };
+        const restFrames = computeNodeFrames(cmRest);
+        for (let vi = 0; vi < vCount; vi++) {
+          const cx = skin[vi * 5] | 0;
+          const cy = skin[vi * 5 + 1] | 0;
+          const u = skin[vi * 5 + 2];
+          const v = skin[vi * 5 + 3];
+          const iu = 1 - u, iv = 1 - v;
+          const w00 = iu * iv, w01 = iu * v, w10 = u * iv, w11 = u * v;
+          const f00 = restFrames[cx * NY + cy], f01 = restFrames[cx * NY + cy + 1];
+          const f10 = restFrames[(cx + 1) * NY + cy], f11 = restFrames[(cx + 1) * NY + cy + 1];
+          let ux = f00[0] * w00 + f01[0] * w01 + f10[0] * w10 + f11[0] * w11;
+          let uy = f00[1] * w00 + f01[1] * w01 + f10[1] * w10 + f11[1] * w11;
+          let uz = f00[2] * w00 + f01[2] * w01 + f10[2] * w10 + f11[2] * w11;
+          const ul = Math.hypot(ux, uy, uz) || 1.0; ux /= ul; uy /= ul; uz /= ul;
+          let nx = f00[6] * w00 + f01[6] * w01 + f10[6] * w10 + f11[6] * w11;
+          let ny = f00[7] * w00 + f01[7] * w01 + f10[7] * w10 + f11[7] * w11;
+          let nz = f00[8] * w00 + f01[8] * w01 + f10[8] * w10 + f11[8] * w11;
+          const nl = Math.hypot(nx, ny, nz) || 1.0; nx /= nl; ny /= nl; nz /= nl;
+          const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+          const rnx = restNormArr[vi * 3], rny = restNormArr[vi * 3 + 1], rnz = restNormArr[vi * 3 + 2];
+          restNormLocal[vi * 3]     = rnx * ux + rny * uy + rnz * uz;
+          restNormLocal[vi * 3 + 1] = rnx * vx + rny * vy + rnz * vz;
+          restNormLocal[vi * 3 + 2] = rnx * nx + rny * ny + rnz * nz;
+        }
+
+        // Prebuild the 24 mid-sheet collision triangles (`(NX-1)*(NY-1)*2`) for watertight pillow-vs-pillow stacking!
+        const sheetTris = [];
+        for (let ix = 0; ix < NX - 1; ix++) {
+          for (let iy = 0; iy < NY - 1; iy++) {
+            const i00 = ix * NY + iy;
+            const i01 = i00 + 1;
+            const i10 = (ix + 1) * NY + iy;
+            const i11 = i10 + 1;
+            sheetTris.push([i00, i10, i11], [i00, i11, i01]);
+          }
+        }
+
         pillows.push({
           name: ent.name,
           isXp,
@@ -2396,7 +2479,9 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           invWorldMat,
           restPos: new Float32Array(posArr),
           curPos: new Float32Array(posArr),
-          restNorm: normArr.length === posArr.length ? new Float32Array(normArr) : new Float32Array(posArr.length),
+          restNorm: restNormArr,
+          curNorm: curNormArr,
+          restNormLocal,
           indices: idxArr.length >= 3 ? new Uint32Array(idxArr) : null,
           vCount,
           skin,
@@ -2405,6 +2490,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           pRest,
           squish,
           lastNorms,
+          sheetTris,
           nP,
           NX, NY,
           constraints,
@@ -2417,7 +2503,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           moved: false,
           stillTime: 0,
           lastFoleyMs: 0,
-          halfThick: Math.max(0.032, exts[2] * 0.44),
+          halfThick: Math.max(0.052, exts[2] * 0.46),
         });
       }
     }
@@ -2576,8 +2662,9 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       cm[k] = [tmpM.x, tmpM.y, tmpM.z];
     }
 
-    // 2) Compute smooth outward cloth surface normals `du x dv` at every grid node
+    // 2) Compute smooth outward cloth surface frames `(u_tan, v_tan, n)` at every grid node
     const nm = new Array(nP);
+    const um = new Array(nP);
     for (let ix = 0; ix < NX; ix++) {
       const xm = ix > 0 ? ix - 1 : 0;
       const xp = ix + 1 < NX ? ix + 1 : NX - 1;
@@ -2586,13 +2673,16 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         const yp = iy + 1 < NY ? iy + 1 : NY - 1;
         const pXm = cm[xm * NY + iy], pXp = cm[xp * NY + iy];
         const pYm = cm[ix * NY + ym], pYp = cm[ix * NY + yp];
-        const dux = pXp[0] - pXm[0], duy = pXp[1] - pXm[1], duz = pXp[2] - pXm[2];
+        let dux = pXp[0] - pXm[0], duy = pXp[1] - pXm[1], duz = pXp[2] - pXm[2];
+        const uLen = Math.hypot(dux, duy, duz) || 1.0;
+        dux /= uLen; duy /= uLen; duz /= uLen;
         const dvx = pYp[0] - pYm[0], dvy = pYp[1] - pYm[1], dvz = pYp[2] - pYm[2];
         let nx = duy * dvz - duz * dvy;
         let ny = duz * dvx - dux * dvz;
         let nz = dux * dvy - duy * dvx;
         const nLen = Math.hypot(nx, ny, nz);
         const k = ix * NY + iy;
+        um[k] = [dux, duy, duz];
         if (nLen > 1e-6) {
           nx /= nLen; ny /= nLen; nz /= nLen;
           nm[k] = [nx, ny, nz];
@@ -2603,7 +2693,9 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       }
     }
 
-    // 3) Bilinear cloth mid-surface + smoothly rotated normal-offset plush volume (with dynamic squish/puff!)
+    // 3) Bilinear cloth mid-surface + smoothly rotated plush volume & smooth UV-seam-preserving normals!
+    const curN = pil.curNorm;
+    const rNL = pil.restNormLocal;
     for (let vi = 0; vi < vCount; vi++) {
       const cx = sk[vi * 5] | 0;
       const cy = sk[vi * 5 + 1] | 0;
@@ -2627,19 +2719,34 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       let ny = n00[1] * w00 + n01[1] * w01 + n10[1] * w10 + n11[1] * w11;
       let nz = n00[2] * w00 + n01[2] * w01 + n10[2] * w10 + n11[2] * w11;
       const nLen = Math.hypot(nx, ny, nz) || 1.0;
+      nx /= nLen; ny /= nLen; nz /= nLen;
       const sq = sqArr[i00] * w00 + sqArr[i01] * w01 + sqArr[i10] * w10 + sqArr[i11] * w11;
-      const ext = (zOff * sq) / nLen;
+      const ext = zOff * sq;
 
       cur[vi * 3]     = mx + nx * ext;
       cur[vi * 3 + 1] = my + ny * ext;
       cur[vi * 3 + 2] = mz + nz * ext;
+
+      // Rotate original smooth studio normal into deformed local cell frame (eliminates faceted UV-seam creases!)
+      const u00 = um[i00], u01 = um[i01], u10 = um[i10], u11 = um[i11];
+      let ux = u00[0] * w00 + u01[0] * w01 + u10[0] * w10 + u11[0] * w11;
+      let uy = u00[1] * w00 + u01[1] * w01 + u10[1] * w10 + u11[1] * w11;
+      let uz = u00[2] * w00 + u01[2] * w01 + u10[2] * w10 + u11[2] * w11;
+      const dotUN = ux * nx + uy * ny + uz * nz;
+      ux -= dotUN * nx; uy -= dotUN * ny; uz -= dotUN * nz;
+      const uLen = Math.hypot(ux, uy, uz) || 1.0;
+      ux /= uLen; uy /= uLen; uz /= uLen;
+      const vx = ny * uz - nz * uy;
+      const vy = nz * ux - nx * uz;
+      const vz = nx * uy - ny * ux;
+      const lu = rNL[vi * 3], lv = rNL[vi * 3 + 1], ln = rNL[vi * 3 + 2];
+      curN[vi * 3]     = lu * ux + lv * vx + ln * nx;
+      curN[vi * 3 + 1] = lu * uy + lv * vy + ln * ny;
+      curN[vi * 3 + 2] = lu * uz + lv * vz + ln * nz;
     }
 
     pil.mesh.setPositions(cur);
-    if (pil.indices && typeof pc.calculateNormals === 'function') {
-      const norms = pc.calculateNormals(cur, pil.indices);
-      pil.mesh.setNormals(norms);
-    }
+    pil.mesh.setNormals(curN);
     pil.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
   }
 
@@ -3015,40 +3122,124 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           sound.playFoley('pillow');
         }
       }
+      // 4) Continuous Triangle-Sheet Pillow-vs-Pillow Stacking Collision (ZERO fishnet gaps or melting!)
+      const closestPtOnTri = (p, a, b, c, out) => {
+        const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+        const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
+        const apx = p[0] - a[0], apy = p[1] - a[1], apz = p[2] - a[2];
+        const d1 = abx * apx + aby * apy + abz * apz;
+        const d2 = acx * apx + acy * apy + acz * apz;
+        if (d1 <= 0 && d2 <= 0) { out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; out[3] = 1; out[4] = 0; out[5] = 0; return; }
+        const bpx = p[0] - b[0], bpy = p[1] - b[1], bpz = p[2] - b[2];
+        const d3 = abx * bpx + aby * bpy + abz * bpz;
+        const d4 = acx * bpx + acy * bpy + acz * bpz;
+        if (d3 >= 0 && d4 <= d3) { out[0] = b[0]; out[1] = b[1]; out[2] = b[2]; out[3] = 0; out[4] = 1; out[5] = 0; return; }
+        const vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+          const v = d1 / (d1 - d3);
+          out[0] = a[0] + v * abx; out[1] = a[1] + v * aby; out[2] = a[2] + v * abz;
+          out[3] = 1 - v; out[4] = v; out[5] = 0; return;
+        }
+        const cpx = p[0] - c[0], cpy = p[1] - c[1], cpz = p[2] - c[2];
+        const d5 = abx * cpx + aby * cpy + abz * cpz;
+        const d6 = acx * cpx + acy * cpy + acz * cpz;
+        if (d6 >= 0 && d5 <= d6) { out[0] = c[0]; out[1] = c[1]; out[2] = c[2]; out[3] = 0; out[4] = 0; out[5] = 1; return; }
+        const vb = d5 * d2 - d1 * d6;
+        if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+          const w = d2 / (d2 - d6);
+          out[0] = a[0] + w * acx; out[1] = a[1] + w * acy; out[2] = a[2] + w * acz;
+          out[3] = 1 - w; out[4] = 0; out[5] = w; return;
+        }
+        const va = d3 * d6 - d5 * d4;
+        if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+          const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+          out[0] = b[0] + w * (c[0] - b[0]); out[1] = b[1] + w * (c[1] - b[1]); out[2] = b[2] + w * (c[2] - b[2]);
+          out[3] = 0; out[4] = 1 - w; out[5] = w; return;
+        }
+        const denom = 1.0 / (va + vb + vc);
+        const v = vb * denom, w = vc * denom, u = 1.0 - v - w;
+        out[0] = a[0] + abx * v + acx * w;
+        out[1] = a[1] + aby * v + acy * w;
+        out[2] = a[2] + abz * v + acz * w;
+        out[3] = u; out[4] = v; out[5] = w;
+      };
+      const triOut = [0, 0, 0, 0, 0, 0];
+      const resolveNodesVsSheet = (src, dst, minDist) => {
+        const minD2 = minDist * minDist;
+        const tris = dst.sheetTris;
+        const srcHeld = grab && grab.pil === src;
+        const dstHeld = grab && grab.pil === dst;
+        for (let k = 0; k < src.nP; k++) {
+          const p = src.pCur[k];
+          const prev = src.pPrev[k];
+          let bestD2 = minD2;
+          let bestTi = -1;
+          let bx = 0, by = 0, bz = 0, bw0 = 0, bw1 = 0, bw2 = 0;
+          for (let ti = 0; ti < tris.length; ti++) {
+            const tri = tris[ti];
+            closestPtOnTri(p, dst.pCur[tri[0]], dst.pCur[tri[1]], dst.pCur[tri[2]], triOut);
+            const dx = p[0] - triOut[0], dy = p[1] - triOut[1], dz = p[2] - triOut[2];
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              bestTi = ti;
+              bx = triOut[0]; by = triOut[1]; bz = triOut[2];
+              bw0 = triOut[3]; bw1 = triOut[4]; bw2 = triOut[5];
+            }
+          }
+          if (bestTi < 0) continue;
+          let dx = p[0] - bx, dy = p[1] - by, dz = p[2] - bz;
+          let d = Math.sqrt(bestD2);
+          let nx, ny, nz;
+          if (d > 1e-5) {
+            nx = dx / d; ny = dy / d; nz = dz / d;
+          } else {
+            nx = 0; ny = 1; nz = 0; d = 0;
+          }
+          const pen = minDist - d;
+          const tri = tris[bestTi];
+          const t0 = dst.pCur[tri[0]], t1 = dst.pCur[tri[1]], t2 = dst.pCur[tri[2]];
+          if (src.awake && dst.awake && !srcHeld && !dstHeld) {
+            const pushS = pen * 0.46;
+            const pushD = pen * 0.46;
+            p[0] += nx * pushS; p[1] += ny * pushS; p[2] += nz * pushS;
+            t0[0] -= nx * pushD * bw0; t0[1] -= ny * pushD * bw0; t0[2] -= nz * pushD * bw0;
+            t1[0] -= nx * pushD * bw1; t1[1] -= ny * pushD * bw1; t1[2] -= nz * pushD * bw1;
+            t2[0] -= nx * pushD * bw2; t2[1] -= ny * pushD * bw2; t2[2] -= nz * pushD * bw2;
+          } else if (src.awake) {
+            const push = pen * 0.82;
+            p[0] += nx * push; p[1] += ny * push; p[2] += nz * push;
+            if (pen > 0.028 && !srcHeld && !dst.awake) {
+              // Wake bottom pillow only on noticeable impact so resting piles stay rock-solid!
+              const spd = Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]);
+              if (spd > 0.004) { dst.awake = true; dst.moved = true; dst.stillTime = 0; }
+            }
+          }
+          // Cloth-on-cloth friction so stacked pillows rest cleanly without sliding or jittering
+          const vx = p[0] - prev[0], vy = p[1] - prev[1], vz = p[2] - prev[2];
+          const vn = vx * nx + vy * ny + vz * nz;
+          const tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz;
+          const newVn = vn < 0 ? -vn * 0.10 : vn * 0.85;
+          prev[0] = p[0] - (tx * 0.80 + nx * newVn);
+          prev[1] = p[1] - (ty * 0.80 + ny * newVn);
+          prev[2] = p[2] - (tz * 0.80 + nz * newVn);
+        }
+      };
+
       for (let i = 0; i < pillows.length; i++) {
         const a = pillows[i];
         for (let j = i + 1; j < pillows.length; j++) {
           const b = pillows[j];
           if (!a.awake && !b.awake) continue;
-          const minDist = Math.max(0.075, (a.halfThick + b.halfThick) * 0.72);
-          const minD2 = minDist * minDist;
-          for (let ka = 0; ka < a.nP; ka++) {
-            const pa = a.pCur[ka];
-            for (let kb = 0; kb < b.nP; kb++) {
-              const pb = b.pCur[kb];
-              const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
-              const d2 = dx * dx + dy * dy + dz * dz;
-              if (d2 > 1e-8 && d2 < minD2) {
-                const d = Math.sqrt(d2);
-                const pen = minDist - d;
-                const push = Math.min(0.007, pen * 0.14) / d;
-                if (a.awake && b.awake) {
-                  pa[0] -= dx * push; pa[1] -= dy * push; pa[2] -= dz * push;
-                  pb[0] += dx * push; pb[1] += dy * push; pb[2] += dz * push;
-                } else if (a.awake) {
-                  pa[0] -= dx * push * 1.1; pa[1] -= dy * push * 1.1; pa[2] -= dz * push * 1.1;
-                  if (pen > 0.018 && (!grab || grab.pil !== a)) {
-                    b.awake = true; b.moved = true; b.stillTime = 0;
-                  }
-                } else {
-                  pb[0] += dx * push * 1.1; pb[1] += dy * push * 1.1; pb[2] += dz * push * 1.1;
-                  if (pen > 0.018 && (!grab || grab.pil !== b)) {
-                    a.awake = true; a.moved = true; a.stillTime = 0;
-                  }
-                }
-              }
-            }
-          }
+          const minDist = Math.max(0.115, (a.halfThick + b.halfThick) * 1.02);
+          // Fast AABB reject before testing 24 mid-sheet triangles
+          if (
+            a.curMax[0] + minDist < b.curMin[0] || a.curMin[0] - minDist > b.curMax[0] ||
+            a.curMax[1] + minDist < b.curMin[1] || a.curMin[1] - minDist > b.curMax[1] ||
+            a.curMax[2] + minDist < b.curMin[2] || a.curMin[2] - minDist > b.curMax[2]
+          ) continue;
+          if (a.awake) resolveNodesVsSheet(a, b, minDist);
+          if (b.awake) resolveNodesVsSheet(b, a, minDist);
         }
       }
     }
@@ -4593,13 +4784,42 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     } else if (n.startsWith('anim_coat_')) {
       const idx = danglingCoats.length;
       const isHat = n.includes('hat');
+      // Capture real 3D garment vertex buffers for live soft-body hanging cloth bending (collar pinned at peg, hem & sleeves ripple!)
+      const clothMeshes = [];
+      if (!isHat) {
+        const rcs = node.render ? [node.render] : node.findComponents('render');
+        for (const rc of rcs) {
+          for (const mi of rc.meshInstances || []) {
+            const m = mi.mesh;
+            if (!m || typeof m.getPositions !== 'function') continue;
+            const posArr = [];
+            const vc = m.getPositions(posArr);
+            if (!vc || posArr.length < 9) continue;
+            let mnY = Infinity, mxY = -Infinity;
+            for (let vi = 1; vi < posArr.length; vi += 3) {
+              if (posArr[vi] < mnY) mnY = posArr[vi];
+              if (posArr[vi] > mxY) mxY = posArr[vi];
+            }
+            clothMeshes.push({
+              mesh: m,
+              restPos: new Float32Array(posArr),
+              curPos: new Float32Array(posArr),
+              minY: mnY,
+              maxY: mxY,
+              h: Math.max(0.15, mxY - mnY),
+            });
+          }
+        }
+      }
       danglingCoats.push({
         ...captureBase(node),
         name: n,
         isHat,
+        clothMeshes,
+        lastClothMs: 0,
         phase: idx * 1.9 + 0.5,
-        freq: isHat ? 1.35 : 0.92 + (idx % 3) * 0.16,
-        amp: isHat ? 1.4 : 2.6,
+        freq: isHat ? 1.35 : 0.96 + (idx % 3) * 0.16,
+        amp: isHat ? 1.4 : 2.8,
         ax: 0, az: 0, vx: 0, vz: 0,
       });
     }
@@ -4741,9 +4961,36 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         ct.vz += ((tgtZ - ct.az) * k - ct.vz * damp) * safeDt;
         ct.ax = Math.max(-14, Math.min(14, ct.ax + ct.vx * safeDt));
         ct.az = Math.max(-14, Math.min(14, ct.az + ct.vz * safeDt));
-        ct.tmpQ.setFromEulerAngles(ct.ax, 0, ct.az);
-        ct.outQ.mul2(ct.baseQ, ct.tmpQ);
-        ct.ent.setLocalRotation(ct.outQ);
+        if (ct.clothMeshes && ct.clothMeshes.length > 0) {
+          // Real-time soft-body cloth bend on the 3D garment vertices (collar pinned to peg, lower torso & sleeves flex & ripple!)
+          if (perfNow - ct.lastClothMs >= 33) {
+            ct.lastClothMs = perfNow;
+            const bendU = (ct.az * Math.PI) / 180.0;
+            const bendW = (ct.ax * Math.PI) / 180.0;
+            for (const cm of ct.clothMeshes) {
+              const rp = cm.restPos, cp = cm.curPos, mxY = cm.maxY, invH = 1.0 / cm.h;
+              for (let i = 0; i < rp.length; i += 3) {
+                const rx = rp[i], ry = rp[i + 1], rz = rp[i + 2];
+                const drop = Math.max(0, Math.min(1, (mxY - ry) * invH));
+                const flex = drop * drop;
+                // Secondary traveling hem ripple + quadratic gravity drape sway (keeps collar 100% locked onto peg!)
+                const rip = Math.sin(totalTime * 2.2 + ct.phase - drop * 2.6 + rx * 6.5) * 0.0085 * flex * fanDraft;
+                const du = bendU * 0.42 * flex + rip * 0.55;
+                const dw = bendW * 0.34 * flex + rip;
+                // Keep garment from swinging backward into the South wall (+Z in local garment frame)
+                cp[i]     = rx + du;
+                cp[i + 1] = ry + (du * du + dw * dw) * 0.18;
+                cp[i + 2] = rz + Math.min(0.010, dw);
+              }
+              cm.mesh.setPositions(cp);
+              cm.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+            }
+          }
+        } else {
+          ct.tmpQ.setFromEulerAngles(ct.ax, 0, ct.az);
+          ct.outQ.mul2(ct.baseQ, ct.tmpQ);
+          ct.ent.setLocalRotation(ct.outQ);
+        }
       }
     }
 
