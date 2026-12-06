@@ -143,5 +143,6 @@
   "meshUrl": "./assets/apartment_mesh.glb",
   "shellUrl": "./assets/room_shell.glb",
   "collisionUrl": "./assets/collision.json",
+  "windowVideos": {},
   "simObjects": []
 }

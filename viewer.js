@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live22';
+import { createLiveWorld } from './live_world.js?v=live24';
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -1069,26 +1069,24 @@ function ensurePracticalRoomLights() {
     const specs = [
       // [name, localU, localY, localW, r, g, b, intensity, range] — full realistic practical + Hue + electronics lighting rig!
       // 1) Room ceiling fixtures & practical lamps (ALL turn to 0.0 when switched off!)
-      ['lamp-living-west',  -5.45, 1.56,  0.85, 1.00, 0.87, 0.68, 0.72, 5.2],
-      ['ceil-living',       -4.75, 2.30,  0.20, 1.00, 0.92, 0.78, 0.82, 6.2],
-      ['day-living-win',    -5.80, 1.70, -0.05, 0.96, 0.98, 1.00, 0.30, 5.0],
-      ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.92, 0.78, 0.70, 4.2],
+      ['lamp-living-west',  -5.45, 1.56,  0.85, 1.00, 0.87, 0.68, 0.54, 5.2],
+      ['ceil-living',       -4.75, 2.28,  0.20, 1.00, 0.92, 0.78, 0.62, 6.2],
+      ['day-living-win',    -5.80, 1.70, -0.05, 0.96, 0.98, 1.00, 0.28, 5.0],
+      ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.92, 0.78, 0.52, 4.2],
       ['ceil-kitchen',      -2.05, 2.58, -0.15, 1.00, 0.94, 0.84, 0.00, 5.0], // Off by default
-      ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.65, 3.8],
-      ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.56, 3.6],
-      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.86, 0.64, 0.65, 4.6],
-      ['ceil-office',        2.76, 2.30, -0.10, 1.00, 0.92, 0.78, 0.76, 5.5],
-      ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.38, 2.4],
+      ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.52, 3.8],
+      ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.44, 3.6],
+      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.86, 0.64, 0.48, 4.6],
+      ['ceil-office',        2.76, 2.28, -0.10, 1.00, 0.92, 0.78, 0.56, 5.5],
+      ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.30, 2.4],
       ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.92, 0.80, 0.00, 3.2], // Controlled with bedroom ceiling
-      ['ceil-bedroom',       6.20, 2.30,  0.25, 1.00, 0.91, 0.76, 0.76, 5.8],
-      ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.82, 0.56, 0.66, 4.4],
-      ['day-bedroom-win',    7.45, 1.65,  0.05, 0.96, 0.98, 1.00, 0.26, 4.8],
-      // 2) Twin horizontal Philips Hue Play Light Bars laying flat behind office monitors washing the North wall & Micah Ulrich wall flag!
-      ['hue-bar-L',          2.74, 1.06, -1.06, 1.00, 0.66, 0.34, 1.85, 4.4],
-      ['hue-bar-R',          3.30, 1.06, -1.06, 1.00, 0.66, 0.34, 1.85, 4.4],
+      ['ceil-bedroom',       6.20, 2.28,  0.25, 1.00, 0.91, 0.76, 0.56, 5.8],
+      ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.82, 0.56, 0.50, 4.4],
+      ['day-bedroom-win',    7.45, 1.65,  0.05, 0.96, 0.98, 1.00, 0.24, 4.8],
+      // 2) Twin horizontal Philips Hue Play Light Bars angled 45° back behind office monitors for soft wall-wash bias lighting!
+      ['hue-bar-L',          2.74, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 3.6],
+      ['hue-bar-R',          3.30, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 3.6],
       // 3) Real Electronics Lights (the ONLY lights left glowing when all room lights are off at night!)
-      ['elec-tv',           -5.16, 1.02, -0.42, 0.48, 0.72, 1.00, 0.34, 4.8],
-      ['elec-monitors',      3.02, 1.08, -0.78, 0.80, 0.88, 1.00, 0.32, 3.2],
       ['elec-tidbyt',       -3.83, 1.60, -0.66, 1.00, 0.74, 0.42, 0.14, 1.5],
       ['elec-echo',          7.50, 0.86,  1.32, 0.15, 0.82, 1.00, 0.12, 1.3],
       ['elec-kitchen-clk',  -1.95, 1.32, -0.78, 0.38, 0.86, 1.00, 0.08, 1.5],
@@ -1104,6 +1102,30 @@ function ensurePracticalRoomLights() {
         castShadows: false,
       });
       ent.setPosition(wp[0], wp[1], wp[2]);
+      practicalLightsRoot.addChild(ent);
+    }
+    // Directional wide-cone screen emitters (`spot` lights facing OUTWARD into the room so screens never reflect their own light!)
+    const screenSpots = [
+      // [name, posU, posY, posW, tgtU, tgtY, tgtW, r, g, b, intensity, range]
+      ['elec-tv',       -5.26, 1.00, -0.64, -4.40, 0.72, 1.05, 0.48, 0.72, 1.00, 0.42, 5.2],
+      ['elec-monitors',  3.02, 1.08, -0.96,  3.02, 0.78, 0.35, 0.80, 0.88, 1.00, 0.38, 3.6],
+    ];
+    for (const [name, pu, py, pw, tu, ty, tw, r, g, b, intensity, range] of screenSpots) {
+      const wp = mulMat3Vec(collisionGrid.R_l2w, pu, py, pw);
+      const wt = mulMat3Vec(collisionGrid.R_l2w, tu, ty, tw);
+      const ent = new pc.Entity(name);
+      ent.addComponent('light', {
+        type: 'spot',
+        color: new pc.Color(r, g, b),
+        intensity,
+        range,
+        innerConeAngle: 52,
+        outerConeAngle: 80,
+        castShadows: false,
+      });
+      ent.setPosition(wp[0], wp[1], wp[2]);
+      ent.lookAt(wt[0], wt[1], wt[2]);
+      ent.rotateLocal(90, 0, 0); // PlayCanvas spot lights emit along local -Y; +90° X aligns -Y with lookAt (-Z)
       practicalLightsRoot.addChild(ent);
     }
   }
@@ -1154,7 +1176,7 @@ async function setViewMode(mode) {
     }
   } else if (mode === 'mesh' && !meshEntity) {
     const rawMeshUrl = (sceneConfig && sceneConfig.meshUrl) || './assets/apartment_mesh.glb';
-    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass156` : `${rawMeshUrl}?v=pass156`;
+    const meshUrl = rawMeshUrl.includes('?') ? `${rawMeshUrl}&v=pass159` : `${rawMeshUrl}?v=pass159`;
     if (await urlExists(rawMeshUrl)) {
       setLoading(true, 'loading solid 3d mesh…', 45);
       try {
@@ -1174,7 +1196,7 @@ async function setViewMode(mode) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
     const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass156` : `${rawHybridUrl}?v=pass156`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=pass159` : `${rawHybridUrl}?v=pass159`;
     setLoading(true, 'loading 4k apartment twin…', 40);
     try {
       if (await urlExists(rawHybridUrl)) {
@@ -1183,6 +1205,7 @@ async function setViewMode(mode) {
         liveWorld = createLiveWorld(app, simRootEntity, cameraEntity, collisionGrid, practicalLightsRoot, {
           keyLight: keyLightEntity,
           fillLight: fillLightEntity,
+          windowVideos: (sceneConfig && sceneConfig.windowVideos) || null,
           onTapTidbyt: () => {
             if (!liveClocks || !liveClocks.tidbyt) return 'tidbyt';
             liveClocks.tidbyt.styleOffset = ((liveClocks.tidbyt.styleOffset || 0) + 1) % liveClocks.tidbyt.styles.length;
@@ -1314,6 +1337,22 @@ function bindInputEvents() {
       return;
     }
 
+    // Half-Life 2 style object carry: while holding a pillow, Left-Click throws, Right-Click drops gently!
+    if (state.viewMode === 'sim' && liveWorld && liveWorld.isDraggingPillow()) {
+      if (e.button === 2) {
+        const msg = liveWorld.dropHeldPillow(state.vel);
+        setInteractPrompt(null);
+        if (msg) showToast(msg);
+        return;
+      }
+      if (e.button === 0) {
+        const msg = liveWorld.throwHeldPillow(state.vel);
+        setInteractPrompt(null);
+        if (msg) showToast(msg);
+        return;
+      }
+    }
+
     if (e.button === 0 && state.pointerLocked) {
       if (state.viewMode === 'sim' && liveWorld) {
         const msg = liveWorld.interactCenter(state.vel);
@@ -1322,24 +1361,12 @@ function bindInputEvents() {
       return;
     }
 
-    if (e.button === 0 && !state.pointerLocked && state.viewMode === 'sim' && liveWorld) {
-      // Grab & drag throwable ragdoll pillows in BOTH drone & orbit modes!
-      const grabMsg = liveWorld.startPillowDrag(e.clientX, e.clientY);
-      if (grabMsg) {
-        canvas.setPointerCapture(e.pointerId);
-        state.draggingPillow = true;
-        canvas.style.cursor = 'grabbing';
-        setInteractPrompt(null);
-        showToast(grabMsg);
-        return;
-      }
-    }
-
     if (state.navMode === 'drone' && e.button === 0 && !state.pointerLocked) {
-      // Allow clicking interactive props directly without locking cursor first
+      // Single-click interactive props (pick up pillows HL2-style, toggle switches/lamps/TV, click site links, kick soccer ball!)
       if (state.viewMode === 'sim' && liveWorld) {
-        const msg = liveWorld.interactScreen(e.clientX, e.clientY);
+        const msg = liveWorld.interactScreen(e.clientX, e.clientY, state.vel);
         if (msg) {
+          setInteractPrompt(null);
           showToast(msg);
           return;
         }
@@ -1452,8 +1479,8 @@ function bindInputEvents() {
     (e) => {
       e.preventDefault();
       state.tween = null;
-      if (state.draggingPillow && liveWorld) {
-        liveWorld.adjustPillowDragDist(-Math.sign(e.deltaY) * 0.16);
+      if (liveWorld && liveWorld.isDraggingPillow()) {
+        liveWorld.adjustPillowDragDist(-Math.sign(e.deltaY) * 0.14);
         return;
       }
       if (state.navMode === 'drone' && state.pointerLocked) {
@@ -1485,6 +1512,10 @@ function bindInputEvents() {
       showToast(`ceiling fan · ${liveWorld.cycleFan()}`);
     } else if (k === 'm' && !e.ctrlKey && !e.metaKey && liveWorld) {
       showToast(`live mirrors · ${liveWorld.toggleMirrors() ? 'on' : 'off'}`);
+    } else if (k === 'g' && !e.ctrlKey && !e.metaKey && liveWorld) {
+      const msg = liveWorld.pickupOrDrop(state.vel);
+      setInteractPrompt(null);
+      if (msg) showToast(msg);
     } else if (k === 'r' && !e.ctrlKey && !e.metaKey && liveWorld) {
       showToast(liveWorld.resetPillows());
     }
@@ -1608,6 +1639,12 @@ function bindUiControls() {
       hueBtn.textContent = 'hue bars';
       hueBtn.classList.toggle('active', on);
     }
+    const monBtn = document.getElementById('btn-monitors');
+    if (monBtn) {
+      const on = Boolean(dbg.monitorsOn);
+      monBtn.textContent = 'monitors';
+      monBtn.classList.toggle('active', on);
+    }
     const allBtn = document.getElementById('btn-all-lights');
     if (allBtn) {
       const anyOn = Boolean(dbg.anyRoomLightOn);
@@ -1640,6 +1677,14 @@ function bindUiControls() {
     btnHueBars.addEventListener('click', () => {
       if (!liveWorld) return;
       showToast(liveWorld.toggleHueBars());
+      syncLightMenuButtons();
+    });
+  }
+  const btnMonitors = document.getElementById('btn-monitors');
+  if (btnMonitors) {
+    btnMonitors.addEventListener('click', () => {
+      if (!liveWorld) return;
+      showToast(liveWorld.toggleMonitors());
       syncLightMenuButtons();
     });
   }
