@@ -2279,6 +2279,14 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         }
 
         const { mean, axes } = principalAxes(restApt);
+        // Ensure right-handed orthonormal basis `(axes[0] x axes[1]) . axes[2] > 0` so sheet normal `du x dv` always aligns with `+axes[2]`!
+        const cx0 = axes[0][1] * axes[1][2] - axes[0][2] * axes[1][1];
+        const cy0 = axes[0][2] * axes[1][0] - axes[0][0] * axes[1][2];
+        const cz0 = axes[0][0] * axes[1][1] - axes[0][1] * axes[1][0];
+        if (cx0 * axes[2][0] + cy0 * axes[2][1] + cz0 * axes[2][2] < 0) {
+          axes[2] = [-axes[2][0], -axes[2][1], -axes[2][2]];
+        }
+
         const mins = [Infinity, Infinity, Infinity];
         const maxs = [-Infinity, -Infinity, -Infinity];
         const proj = new Float32Array(posArr.length);
@@ -2294,11 +2302,12 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           }
         }
         const exts = [Math.max(0.04, maxs[0] - mins[0]), Math.max(0.04, maxs[1] - mins[1]), Math.max(0.04, maxs[2] - mins[2])];
+        const s2Mid = 0.5 * (mins[2] + maxs[2]);
 
-        // 24-particle plush soft-body cage: NX=4 (3 bendable width segments) x NY=3 (2 bendable height segments) x NZ=2 (compressible thickness)!
-        // Index = (ix * 3 + iy) * 2 + iz  (0..23)
-        const NX = 4, NY = 3, NZ = 2;
-        const idx = (ix, iy, iz) => (ix * NY + iy) * NZ + iz;
+        // TRUE SOFT-BODY CLOTH SHEET: 5x4 single-layer deformable mid-plane (20 cloth nodes) + dynamic per-node squish/puff thickness!
+        // Because there is NO 2-layer rigid box truss, the pillow bends, folds 90°+, drapes over couch/bed edges, and pinches flat like real down!
+        const NX = 5, NY = 4;
+        const idx = (ix, iy) => ix * NY + iy;
         const pCur = [];
         const pPrev = [];
         const pRest = [];
@@ -2306,26 +2315,23 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           const fx = ix / (NX - 1);
           for (let iy = 0; iy < NY; iy++) {
             const fy = iy / (NY - 1);
-            for (let iz = 0; iz < NZ; iz++) {
-              const s0 = mins[0] + fx * exts[0];
-              const s1 = mins[1] + fy * exts[1];
-              const s2 = mins[2] + iz * exts[2];
-              const px = mean[0] + s0 * axes[0][0] + s1 * axes[1][0] + s2 * axes[2][0];
-              const py = mean[1] + s0 * axes[0][1] + s1 * axes[1][1] + s2 * axes[2][1];
-              const pz = mean[2] + s0 * axes[0][2] + s1 * axes[1][2] + s2 * axes[2][2];
-              pCur.push([px, py, pz]);
-              pPrev.push([px, py, pz]);
-              pRest.push([px, py, pz]);
-            }
+            const s0 = mins[0] + fx * exts[0];
+            const s1 = mins[1] + fy * exts[1];
+            const px = mean[0] + s0 * axes[0][0] + s1 * axes[1][0] + s2Mid * axes[2][0];
+            const py = mean[1] + s0 * axes[0][1] + s1 * axes[1][1] + s2Mid * axes[2][1];
+            const pz = mean[2] + s0 * axes[0][2] + s1 * axes[1][2] + s2Mid * axes[2][2];
+            pCur.push([px, py, pz]);
+            pPrev.push([px, py, pz]);
+            pRest.push([px, py, pz]);
           }
         }
 
-        // Precompute piecewise-trilinear skinning weights across the 3x2x1 cell grid (buttery curved bending!)
-        const skin = new Float32Array(vCount * 5); // [cx, cy, u, v, w]
+        // Precompute bilinear cloth-sheet skinning coords `[cx, cy, u, v, zOff]` (exact bit-identical rest pose!)
+        const skin = new Float32Array(vCount * 5);
         for (let vi = 0; vi < vCount; vi++) {
           const uAll = Math.max(0, Math.min(1, (proj[vi * 3] - mins[0]) / exts[0]));
           const vAll = Math.max(0, Math.min(1, (proj[vi * 3 + 1] - mins[1]) / exts[1]));
-          const w = Math.max(0, Math.min(1, (proj[vi * 3 + 2] - mins[2]) / exts[2]));
+          const zOff = proj[vi * 3 + 2] - s2Mid;
           const cx = Math.min(NX - 2, Math.floor(uAll * (NX - 1)));
           const cy = Math.min(NY - 2, Math.floor(vAll * (NY - 1)));
           const u = uAll * (NX - 1) - cx;
@@ -2334,44 +2340,36 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           skin[vi * 5 + 1] = cy;
           skin[vi * 5 + 2] = u;
           skin[vi * 5 + 3] = v;
-          skin[vi * 5 + 4] = w;
+          skin[vi * 5 + 4] = zOff;
         }
 
-        // Truly SOFT down-pillow constraints: compliant cloth skin, squishy compressible thickness, ultra-floppy drape!
+        // True fabric constraints: asymmetric stretch vs compression (fabric resists tearing, folds/buckles freely!)
         const constraints = [];
-        const addC = (a, b, stiff, minFrac = 0.0) => {
+        const addC = (a, b, stiffStretch, stiffComp, compFrac = 1.0) => {
           const pa = pRest[a], pb = pRest[b];
           const len = Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
-          constraints.push({ a, b, len, stiff, minLen: len * minFrac });
+          constraints.push({ a, b, len, stiffStretch, stiffComp, compLen: len * compFrac });
         };
         for (let ix = 0; ix < NX; ix++) {
           for (let iy = 0; iy < NY; iy++) {
-            // Soft compressible thickness spring (squishes down to ~45% thickness on landing/pinch, then puffs back!)
-            addC(idx(ix, iy, 0), idx(ix, iy, 1), 0.16, 0.44);
-            for (let iz = 0; iz < NZ; iz++) {
-              // In-plane cloth skin edges (flexible fabric — keeps pillow silhouette without feeling like a brick)
-              if (ix + 1 < NX) addC(idx(ix, iy, iz), idx(ix + 1, iy, iz), 0.56);
-              if (iy + 1 < NY) addC(idx(ix, iy, iz), idx(ix, iy + 1, iz), 0.56);
-              // Gentle in-plane fabric shear diagonals
-              if (ix + 1 < NX && iy + 1 < NY) {
-                addC(idx(ix, iy, iz), idx(ix + 1, iy + 1, iz), 0.16);
-                addC(idx(ix + 1, iy, iz), idx(ix, iy + 1, iz), 0.16);
-              }
-              // Ultra-soft bending springs across 2 cells (lets pillow fold, sag & drape naturally under gravity!)
-              if (ix + 2 < NX) addC(idx(ix, iy, iz), idx(ix + 2, iy, iz), 0.045);
-              if (iy + 2 < NY) addC(idx(ix, iy, iz), idx(ix, iy + 2, iz), 0.045);
+            // Structural woven cloth edges: holds pillow length/width, buckles softly on compression
+            if (ix + 1 < NX) addC(idx(ix, iy), idx(ix + 1, iy), 0.85, 0.28, 0.86);
+            if (iy + 1 < NY) addC(idx(ix, iy), idx(ix, iy + 1), 0.85, 0.28, 0.86);
+            // Bias fabric shear diagonals: allows realistic diagonal creasing & draping!
+            if (ix + 1 < NX && iy + 1 < NY) {
+              addC(idx(ix, iy), idx(ix + 1, iy + 1), 0.36, 0.05, 0.82);
+              addC(idx(ix + 1, iy), idx(ix, iy + 1), 0.36, 0.05, 0.82);
             }
-            // Soft cross-thickness cushion shear (prevents total flat pancake collapse while staying super plush!)
-            if (ix + 1 < NX) {
-              addC(idx(ix, iy, 0), idx(ix + 1, iy, 1), 0.11);
-              addC(idx(ix, iy, 1), idx(ix + 1, iy, 0), 0.11);
-            }
-            if (iy + 1 < NY) {
-              addC(idx(ix, iy, 0), idx(ix, iy + 1, 1), 0.11);
-              addC(idx(ix, iy, 1), idx(ix, iy + 1, 0), 0.11);
-            }
+            // Plump down-fill loft: ZERO resistance for gentle bends, smooth plump rounding on deep folds (no sharp paper crease!)
+            if (ix + 2 < NX) addC(idx(ix, iy), idx(ix + 2, iy), 0.0, 0.075, 0.82);
+            if (iy + 2 < NY) addC(idx(ix, iy), idx(ix, iy + 2), 0.0, 0.075, 0.82);
           }
         }
+
+        const nP = NX * NY;
+        const squish = new Float32Array(nP).fill(1.0);
+        const lastNorms = new Array(nP);
+        for (let k = 0; k < nP; k++) lastNorms[k] = [0, 1, 0];
 
         const isXp = (ent.name || '').includes('xp_pillow');
         pillows.push({
@@ -2390,8 +2388,10 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           pCur,
           pPrev,
           pRest,
-          nP: NX * NY * NZ,
-          NX, NY, NZ,
+          squish,
+          lastNorms,
+          nP,
+          NX, NY,
           constraints,
           spawnAabb: [aMinU, aMinY, aMinW, aMaxU, aMaxY, aMaxW],
           curMin: [aMinU, aMinY, aMinW],
@@ -2402,7 +2402,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           moved: false,
           stillTime: 0,
           lastFoleyMs: 0,
-          halfThick: Math.max(0.020, exts[2] * 0.22),
+          halfThick: Math.max(0.032, exts[2] * 0.44),
         });
       }
     }
@@ -2546,13 +2546,14 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
     const p = pil.pCur;
     const sk = pil.skin;
     const cur = pil.curPos;
+    const sqArr = pil.squish;
     const vCount = pil.vCount;
     const nP = pil.nP;
-    const NY = pil.NY, NZ = pil.NZ;
+    const NX = pil.NX, NY = pil.NY;
     const tmpW = new pc.Vec3();
     const tmpM = new pc.Vec3();
 
-    // Pre-convert all 24 cage points from apartment local space -> mesh local space once per frame!
+    // 1) Pre-convert all 20 cloth sheet nodes from apartment local space -> mesh local space
     const cm = new Array(nP);
     for (let k = 0; k < nP; k++) {
       l2w(p[k][0], p[k][1], p[k][2], tmpW);
@@ -2560,24 +2561,63 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       cm[k] = [tmpM.x, tmpM.y, tmpM.z];
     }
 
+    // 2) Compute smooth outward cloth surface normals `du x dv` at every grid node
+    const nm = new Array(nP);
+    for (let ix = 0; ix < NX; ix++) {
+      const xm = ix > 0 ? ix - 1 : 0;
+      const xp = ix + 1 < NX ? ix + 1 : NX - 1;
+      for (let iy = 0; iy < NY; iy++) {
+        const ym = iy > 0 ? iy - 1 : 0;
+        const yp = iy + 1 < NY ? iy + 1 : NY - 1;
+        const pXm = cm[xm * NY + iy], pXp = cm[xp * NY + iy];
+        const pYm = cm[ix * NY + ym], pYp = cm[ix * NY + yp];
+        const dux = pXp[0] - pXm[0], duy = pXp[1] - pXm[1], duz = pXp[2] - pXm[2];
+        const dvx = pYp[0] - pYm[0], dvy = pYp[1] - pYm[1], dvz = pYp[2] - pYm[2];
+        let nx = duy * dvz - duz * dvy;
+        let ny = duz * dvx - dux * dvz;
+        let nz = dux * dvy - duy * dvx;
+        const nLen = Math.hypot(nx, ny, nz);
+        const k = ix * NY + iy;
+        if (nLen > 1e-6) {
+          nx /= nLen; ny /= nLen; nz /= nLen;
+          nm[k] = [nx, ny, nz];
+          pil.lastNorms[k][0] = nx; pil.lastNorms[k][1] = ny; pil.lastNorms[k][2] = nz;
+        } else {
+          nm[k] = pil.lastNorms[k];
+        }
+      }
+    }
+
+    // 3) Bilinear cloth mid-surface + smoothly rotated normal-offset plush volume (with dynamic squish/puff!)
     for (let vi = 0; vi < vCount; vi++) {
       const cx = sk[vi * 5] | 0;
       const cy = sk[vi * 5 + 1] | 0;
       const u = sk[vi * 5 + 2];
       const v = sk[vi * 5 + 3];
-      const w = sk[vi * 5 + 4];
-      const iu = 1 - u, iv = 1 - v, iw = 1 - w;
-      const o00 = (cx * NY + cy) * NZ;
-      const o01 = (cx * NY + (cy + 1)) * NZ;
-      const o10 = ((cx + 1) * NY + cy) * NZ;
-      const o11 = ((cx + 1) * NY + (cy + 1)) * NZ;
-      const c000 = cm[o00], c001 = cm[o00 + 1], c010 = cm[o01], c011 = cm[o01 + 1];
-      const c100 = cm[o10], c101 = cm[o10 + 1], c110 = cm[o11], c111 = cm[o11 + 1];
-      const w000 = iu * iv * iw, w001 = iu * iv * w, w010 = iu * v * iw, w011 = iu * v * w;
-      const w100 = u * iv * iw,  w101 = u * iv * w,  w110 = u * v * iw,  w111 = u * v * w;
-      cur[vi * 3]     = c000[0] * w000 + c001[0] * w001 + c010[0] * w010 + c011[0] * w011 + c100[0] * w100 + c101[0] * w101 + c110[0] * w110 + c111[0] * w111;
-      cur[vi * 3 + 1] = c000[1] * w000 + c001[1] * w001 + c010[1] * w010 + c011[1] * w011 + c100[1] * w100 + c101[1] * w101 + c110[1] * w110 + c111[1] * w111;
-      cur[vi * 3 + 2] = c000[2] * w000 + c001[2] * w001 + c010[2] * w010 + c011[2] * w011 + c100[2] * w100 + c101[2] * w101 + c110[2] * w110 + c111[2] * w111;
+      const zOff = sk[vi * 5 + 4];
+      const iu = 1 - u, iv = 1 - v;
+      const w00 = iu * iv, w01 = iu * v, w10 = u * iv, w11 = u * v;
+      const i00 = cx * NY + cy;
+      const i01 = i00 + 1;
+      const i10 = (cx + 1) * NY + cy;
+      const i11 = i10 + 1;
+
+      const p00 = cm[i00], p01 = cm[i01], p10 = cm[i10], p11 = cm[i11];
+      const mx = p00[0] * w00 + p01[0] * w01 + p10[0] * w10 + p11[0] * w11;
+      const my = p00[1] * w00 + p01[1] * w01 + p10[1] * w10 + p11[1] * w11;
+      const mz = p00[2] * w00 + p01[2] * w01 + p10[2] * w10 + p11[2] * w11;
+
+      const n00 = nm[i00], n01 = nm[i01], n10 = nm[i10], n11 = nm[i11];
+      let nx = n00[0] * w00 + n01[0] * w01 + n10[0] * w10 + n11[0] * w11;
+      let ny = n00[1] * w00 + n01[1] * w01 + n10[1] * w10 + n11[1] * w11;
+      let nz = n00[2] * w00 + n01[2] * w01 + n10[2] * w10 + n11[2] * w11;
+      const nLen = Math.hypot(nx, ny, nz) || 1.0;
+      const sq = sqArr[i00] * w00 + sqArr[i01] * w01 + sqArr[i10] * w10 + sqArr[i11] * w11;
+      const ext = (zOff * sq) / nLen;
+
+      cur[vi * 3]     = mx + nx * ext;
+      cur[vi * 3 + 1] = my + ny * ext;
+      cur[vi * 3 + 2] = mz + nz * ext;
     }
 
     pil.mesh.setPositions(cur);
@@ -2600,8 +2640,9 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       if (pk[2] < mnW) mnW = pk[2]; if (pk[2] > mxW) mxW = pk[2];
       su += pk[0]; sy += pk[1]; sw += pk[2];
     }
-    pil.curMin[0] = mnU; pil.curMin[1] = mnY; pil.curMin[2] = mnW;
-    pil.curMax[0] = mxU; pil.curMax[1] = mxY; pil.curMax[2] = mxW;
+    const pad = pil.halfThick || 0.04;
+    pil.curMin[0] = mnU - pad; pil.curMin[1] = mnY - pad; pil.curMin[2] = mnW - pad;
+    pil.curMax[0] = mxU + pad; pil.curMax[1] = mxY + pad; pil.curMax[2] = mxW + pad;
     pil.centerL[0] = su / nP; pil.centerL[1] = sy / nP; pil.centerL[2] = sw / nP;
     l2w(pil.centerL[0], pil.centerL[1], pil.centerL[2], pil.centerW);
   }
@@ -2695,23 +2736,14 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
     pil.moved = true;
     pil.stillTime = 0;
 
-    // Pinch ONLY the front & back particle at the exact grabbed spot (2 particles!) so the other 22 particles droop & flop limply like a real down pillow!
+    // Pinch ONLY the SINGLE exact cloth node you grabbed (1 of 20!) so the entire rest of the pillow folds, sags & flops like real down!
     const dists = pil.pCur.map((pk, idx) => ({
       idx,
       d: Math.hypot(pk[0] - hit.hitL[0], pk[1] - hit.hitL[1], pk[2] - hit.hitL[2]),
     }));
     dists.sort((a, b) => a.d - b.d);
     const primaryIdx = dists[0].idx;
-    const pairIdx = primaryIdx ^ 1; // matching opposite face particle across pillow thickness!
-    const pins = [primaryIdx, pairIdx].map((pIdx) => {
-      const pk = pil.pCur[pIdx];
-      // Pinch front & back closer together (0.45x offset) so your grip visibly squishes the held corner!
-      return {
-        idx: pIdx,
-        w: 1.0,
-        off: [(pk[0] - hit.hitL[0]) * 0.45, (pk[1] - hit.hitL[1]) * 0.45, (pk[2] - hit.hitL[2]) * 0.45],
-      };
-    });
+    const pins = [{ idx: primaryIdx, w: 1.0, off: [0, 0, 0] }];
 
     const clampDist = mode === 'drone' ? 0.92 : Math.max(0.55, Math.min(3.4, hit.dist));
     const startL = [hit.hitL[0], hit.hitL[1], hit.hitL[2]];
@@ -2805,6 +2837,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         pil.pCur[k][0] = pil.pPrev[k][0] = pil.pRest[k][0];
         pil.pCur[k][1] = pil.pPrev[k][1] = pil.pRest[k][1];
         pil.pCur[k][2] = pil.pPrev[k][2] = pil.pRest[k][2];
+        pil.squish[k] = 1.0;
       }
       pil.curPos.set(pil.restPos);
       pil.mesh.setPositions(pil.curPos);
@@ -2881,12 +2914,12 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
             const tx = grab.smoothL[0] + pin.off[0];
             const ty = grab.smoothL[1] + pin.off[1];
             const tz = grab.smoothL[2] + pin.off[2];
-            let dx = (tx - p[0]) * 0.22;
-            let dy = (ty - p[1]) * 0.22;
-            let dz = (tz - p[2]) * 0.22;
+            let dx = (tx - p[0]) * 0.42;
+            let dy = (ty - p[1]) * 0.42;
+            let dz = (tz - p[2]) * 0.42;
             const dl = Math.hypot(dx, dy, dz);
-            if (dl > 0.018) {
-              const sc = 0.018 / dl;
+            if (dl > 0.026) {
+              const sc = 0.026 / dl;
               dx *= sc; dy *= sc; dz *= sc;
             }
             p[0] += dx;
@@ -2896,8 +2929,8 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         }
       }
 
-      // 2) Compliant Soft-Body Constraints (ONLY 2 iterations per substep so pillows stay truly plush, squishy & floppy!)
-      for (let it = 0; it < 2; it++) {
+      // 2) Asymmetric Cloth Constraints (resists tearing on stretch, bends & folds freely on compression!)
+      for (let it = 0; it < 3; it++) {
         for (const pil of pillows) {
           if (!pil.awake) continue;
           const cs = pil.constraints;
@@ -2908,10 +2941,14 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
             const dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
             const d = Math.hypot(dx, dy, dz);
             if (d < 1e-6) continue;
-            // For compressible thickness springs (minLen > 0), allow soft squishing when compressed, firmer resistance past minLen!
-            const stiff = (c.minLen > 0 && d < c.minLen) ? 0.55 : c.stiff;
-            const targetLen = (c.minLen > 0 && d < c.minLen) ? c.minLen : c.len;
-            const corr = ((d - targetLen) / d) * 0.42 * stiff;
+            let corr = 0;
+            if (d > c.len && c.stiffStretch > 0) {
+              corr = ((d - c.len) / d) * 0.46 * c.stiffStretch;
+            } else if (d < c.compLen && c.stiffComp > 0) {
+              corr = ((d - c.compLen) / d) * 0.46 * c.stiffComp;
+            } else {
+              continue;
+            }
             const cx = dx * corr, cy = dy * corr, cz = dz * corr;
             pa[0] += cx; pa[1] += cy; pa[2] += cz;
             pb[0] -= cx; pb[1] -= cy; pb[2] -= cz;
@@ -2919,13 +2956,33 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         }
       }
 
-      // 3) Apartment collisions + ultra-gentle pillow-to-pillow soft stacking
+      // 3) Apartment collisions (using live squished fabric thickness!) + dynamic down-fill squish/puff response
       for (const pil of pillows) {
         if (!pil.awake) continue;
+        const isHeld = grab && grab.pil === pil;
+        const gIdx = isHeld ? grab.pins[0].idx : -1;
+        const gIx = gIdx >= 0 ? Math.floor(gIdx / pil.NY) : -99;
+        const gIy = gIdx >= 0 ? (gIdx % pil.NY) : -99;
         let maxImp = 0;
         for (let k = 0; k < pil.nP; k++) {
-          const res = collideParticle(pil.pCur[k], pil.pPrev[k], pil.halfThick);
+          const colR = Math.max(0.022, pil.halfThick * pil.squish[k]);
+          const res = collideParticle(pil.pCur[k], pil.pPrev[k], colR);
           if (res.impactSpeed > maxImp) maxImp = res.impactSpeed;
+          if (res.impactSpeed > 0.0012) {
+            pil.squish[k] = Math.max(0.34, pil.squish[k] - res.impactSpeed * 24.0);
+          }
+          // Compute plush target thickness at node k: pinched flat at grip, bulging at hanging bottom, gently compressed when resting on bed/floor!
+          let targetSq = 1.0;
+          if (isHeld) {
+            const ix = Math.floor(k / pil.NY), iy = k % pil.NY;
+            const manh = Math.abs(ix - gIx) + Math.abs(iy - gIy);
+            if (manh === 0) targetSq = 0.24;
+            else if (manh === 1) targetSq = 0.58;
+            else if (pil.pCur[k][1] < grab.smoothL[1] - 0.14) targetSq = 1.18;
+          } else if (res.hit) {
+            targetSq = 0.76;
+          }
+          pil.squish[k] += (targetSq - pil.squish[k]) * Math.min(1, subDt * 6.5);
         }
         if (maxImp / subDt > 1.2 && perfNow - pil.lastFoleyMs > 200) {
           pil.lastFoleyMs = perfNow;
@@ -2937,7 +2994,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         for (let j = i + 1; j < pillows.length; j++) {
           const b = pillows[j];
           if (!a.awake && !b.awake) continue;
-          const minDist = 0.056;
+          const minDist = Math.max(0.075, (a.halfThick + b.halfThick) * 0.72);
           const minD2 = minDist * minDist;
           for (let ka = 0; ka < a.nP; ka++) {
             const pa = a.pCur[ka];
@@ -2985,9 +3042,9 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           const sp = Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) / subDt;
           if (sp > maxSpd) maxSpd = sp;
         }
-        if (maxSpd < 0.045) {
+        if (maxSpd < 0.030) {
           pil.stillTime += safeDt;
-          if (pil.stillTime > 0.55) pil.awake = false;
+          if (pil.stillTime > 1.0) pil.awake = false;
         } else {
           pil.stillTime = 0;
         }
@@ -3455,7 +3512,7 @@ function createSidewalkWalkers(app, collisionGrid) {
     },
   ];
 
-  const Y_SIDEWALK = -0.18;
+  const Y_SIDEWALK = -0.72;
   const W_LIMIT = 12.2;
   const pairs = [];
   const tmpUp = new pc.Vec3(0, 1, 0);
