@@ -942,7 +942,8 @@ function createLiveTvController(device, tvMat) {
   }
 
   async function fetchHomepageSpotify() {
-    for (const u of ['../', 'https://bensonperry.com/']) {
+    const bust = `?_t=${Date.now()}`;
+    for (const u of [`../${bust}`, `https://bensonperry.com/${bust}`]) {
       try {
         const r = await fetch(u, { cache: 'no-store' });
         if (!r.ok) continue;
@@ -1030,33 +1031,39 @@ function createLiveTvController(device, tvMat) {
   fireVideo.preload = 'auto';
   fireVideo.crossOrigin = 'anonymous';
 
-  Promise.all([
-    fetchHomepageSpotify(),
-    fetchJsonWithFallback(['../league-history.json', 'https://bensonperry.com/league-history.json'], null),
-    fetchJsonWithFallback(['../league-client-history.json', 'https://bensonperry.com/league-client-history.json'], null),
-  ]).then(([sp, lg, lgClient]) => {
-    if (sp) spotify = sp;
-    if (lg && lg.ddragonVersion) ddragonVer = lg.ddragonVersion;
-    const byId = new Map();
-    for (const g of (lgClient && Array.isArray(lgClient.games) ? lgClient.games : [])) {
-      if (g && g.gameId) byId.set(String(g.gameId), g);
-    }
-    for (const g of (lg && Array.isArray(lg.recent) ? lg.recent : [])) {
-      if (g && g.gameId) byId.set(String(g.gameId), g);
-    }
-    const mergedRecent = [...byId.values()]
-      .filter((g) => !((Number(g.minutes || 0) <= 3) && (Number(g.kills || 0) + Number(g.deaths || 0) + Number(g.assists || 0) === 0)))
-      .sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))
-      .slice(0, 5);
-    if (mergedRecent.length) {
-      league = { ddragonVersion: ddragonVer, recent: mergedRecent };
-    } else if (lg && Array.isArray(lg.recent) && lg.recent.length) {
-      league = lg;
-    }
-    preloadArt(spotify.recent);
-    preloadArt(spotify.onRepeat);
-    preloadChampIcons(league.recent, ddragonVer);
-  });
+  function refreshTvData() {
+    const bust = `?_t=${Date.now()}`;
+    return Promise.all([
+      fetchHomepageSpotify(),
+      fetchJsonWithFallback([`../league-history.json${bust}`, `https://bensonperry.com/league-history.json${bust}`], null),
+      fetchJsonWithFallback([`../league-client-history.json${bust}`, `https://bensonperry.com/league-client-history.json${bust}`], null),
+    ]).then(([sp, lg, lgClient]) => {
+      if (sp) spotify = sp;
+      if (lg && lg.ddragonVersion) ddragonVer = lg.ddragonVersion;
+      const byId = new Map();
+      for (const g of (lgClient && Array.isArray(lgClient.games) ? lgClient.games : [])) {
+        if (g && g.gameId) byId.set(String(g.gameId), g);
+      }
+      for (const g of (lg && Array.isArray(lg.recent) ? lg.recent : [])) {
+        if (g && g.gameId) byId.set(String(g.gameId), g);
+      }
+      const mergedRecent = [...byId.values()]
+        .filter((g) => !((Number(g.minutes || 0) <= 3) && (Number(g.kills || 0) + Number(g.deaths || 0) + Number(g.assists || 0) === 0)))
+        .sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))
+        .slice(0, 5);
+      if (mergedRecent.length) {
+        league = { ddragonVersion: ddragonVer, recent: mergedRecent };
+      } else if (lg && Array.isArray(lg.recent) && lg.recent.length) {
+        league = lg;
+      }
+      preloadArt(spotify.recent);
+      preloadArt(spotify.onRepeat);
+      preloadChampIcons(league.recent, ddragonVer);
+    });
+  }
+  refreshTvData();
+  // Auto-poll Spotify & League live every 60s (cache-busted) so the TV stays fresh while open!
+  setInterval(() => { refreshTvData().catch(() => {}); }, 60_000);
   preloadArt(spotify.recent);
   preloadArt(spotify.onRepeat);
   preloadChampIcons(league.recent, ddragonVer);
@@ -1640,7 +1647,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
     forcedFlapDeg: null,
   };
 
-  const url = './assets/flying_benson.glb?v=live27';
+  const url = './assets/flying_benson.glb?v=live28';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -1660,10 +1667,12 @@ function buildFlyingBensonEntity(app, droneLayerId) {
           m.cull = pc.CULLFACE_NONE;
           m.metalness = 0.02;
           m.gloss = m.glossInvert ? 0.84 : 0.16;
-          // Textured gentle self-lit legibility floor so black jeans stay crisp & face stays clear in dim mirrors
+          // Brighter true-to-photo self-lit legibility on the real headshot face so it never darkens into shadow in mirrors!
           if (m.diffuseMap) {
             m.emissiveMap = m.diffuseMap;
-            m.emissive.set(0.18, 0.18, 0.18);
+            const isHead = (m.name || '').includes('head') || (rc.entity && rc.entity.name === 'benson_head');
+            const eGain = isHead ? 0.36 : 0.18;
+            m.emissive.set(eGain, eGain, eGain);
           }
           m.update();
         }
@@ -5543,7 +5552,22 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     resetPillows: () => {
       pillowSys.resetAll();
       soccerSys.reset();
-      return 'pillows & soccer ball reset';
+      if (chairState.exists) {
+        chairState.u = chairState.homeU;
+        chairState.w = chairState.homeW;
+        chairState.vu = 0;
+        chairState.vw = 0;
+        chairState.baseYaw = 0;
+        chairState.seatYaw = 0;
+        chairState.seatSpinVel = 0;
+        chairState.moving = false;
+        syncChairTransforms();
+        refreshRoomShadows(['ceil-office']);
+      }
+      for (const b of blinds) {
+        b.targetDrop = b.initDrop;
+      }
+      return 'everything reset (pillows, ball, chair & blinds)';
     },
     kickSoccer: () => soccerSys.kickFromCamera(),
     getDebugState: () => ({
