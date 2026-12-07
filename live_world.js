@@ -4282,6 +4282,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   const mats = new Map();
   const winMats = [];
   for (const rc of rootEntity.findComponents('render')) {
+    let isGlassOrExt = false;
     for (const mi of rc.meshInstances || []) {
       const m = mi.material;
       if (!m || !m.name) continue;
@@ -4289,7 +4290,11 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       if ((m.name.startsWith('win_daylight_') || m.name === 'ext_sky_W' || m.name === 'ext_sky_E') && !winMats.includes(m)) {
         winMats.push(m);
       }
+      if (m.name.startsWith('win_daylight_') || m.name.startsWith('ext_')) {
+        isGlassOrExt = true;
+      }
     }
+    if (isGlassOrExt) rc.castShadows = false;
   }
 
   // Ultrawide live interactive bensonperry.com
@@ -4416,23 +4421,23 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
 
   function applyCeilingVisual(which, on) {
     if (which === 'living') {
-      setLightEnabled('ceil-living', on, 0.62);
+      setLightEnabled('ceil-living', on, 0.92);
       const bm = mats.get('fan_liv_bulb');
       if (bm) { bm.emissive.set(on ? 0.92 : 0.0, on ? 0.82 : 0.0, on ? 0.60 : 0.0); bm.update(); }
     } else if (which === 'office') {
-      setLightEnabled('ceil-office', on, 0.56);
+      setLightEnabled('ceil-office', on, 0.88);
       const bm = mats.get('fan_off_bulb');
       if (bm) { bm.emissive.set(on ? 0.92 : 0.0, on ? 0.82 : 0.0, on ? 0.60 : 0.0); bm.update(); }
     } else if (which === 'bedroom') {
-      setLightEnabled('ceil-bedroom', on, 0.56);
+      setLightEnabled('ceil-bedroom', on, 0.88);
       const bm = mats.get('fan_bed_bulb');
       if (bm) { bm.emissive.set(on ? 0.90 : 0.0, on ? 0.78 : 0.0, on ? 0.54 : 0.0); bm.update(); }
     } else if (which === 'kitchen_uc') {
-      setLightEnabled('lamp-kitchen-uc', on, 0.52);
+      setLightEnabled('lamp-kitchen-uc', on, 0.74);
       const um = mats.get('under_cab_led');
       if (um) { um.emissive.set(on ? 0.90 : 0.0, on ? 0.78 : 0.0, on ? 0.54 : 0.0); um.update(); }
     } else if (which === 'kitchen_ceil') {
-      setLightEnabled('ceil-kitchen', on, 0.54);
+      setLightEnabled('ceil-kitchen', on, 0.82);
       const km = mats.get('ceil_kit_dome');
       if (km) { km.emissive.set(on ? 0.88 : 0.0, on ? 0.84 : 0.0, on ? 0.70 : 0.0); km.update(); }
     }
@@ -4440,29 +4445,29 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
 
   function applyLampVisual(which, on) {
     if (which === 'living') {
-      setLightEnabled('lamp-living-west', on, 0.54);
+      setLightEnabled('lamp-living-west', on, 0.72);
       const sm = mats.get('liv_plain_shade') || mats.get('mta_drum_shade');
       if (sm) { sm.emissive.set(on ? 0.82 : 0.0, on ? 0.68 : 0.0, on ? 0.38 : 0.0); sm.update(); }
     } else if (which === 'office') {
-      setLightEnabled('lamp-office-flr', on, 0.48);
+      setLightEnabled('lamp-office-flr', on, 0.64);
       const om = mats.get('hero_brightech_floor_lamp');
       if (om) { om.emissive.set(on ? 0.14 : 0.0, on ? 0.10 : 0.0, on ? 0.05 : 0.0); om.update(); }
     } else if (which === 'bedroom') {
-      setLightEnabled('lamp-bedroom-se', on, 0.50);
+      setLightEnabled('lamp-bedroom-se', on, 0.68);
       const bm = mats.get('bed_lamp_shade');
       if (bm) { bm.emissive.set(on ? 0.54 : 0.0, on ? 0.40 : 0.0, on ? 0.18 : 0.0); bm.update(); }
       const bl = mats.get('hero_bed_se_table_lamp');
       if (bl) { bl.emissive.set(on ? 0.82 : 0.0, on ? 0.62 : 0.0, on ? 0.28 : 0.0); bl.update(); }
     } else if (which === 'happylight') {
-      setLightEnabled('lamp-happylight', on, 0.30);
+      setLightEnabled('lamp-happylight', on, 0.46);
       const hm = mats.get('hero_verilux_happylight');
       if (hm) { hm.emissive.set(on ? 0.68 : 0.0, on ? 0.64 : 0.0, on ? 0.52 : 0.0); hm.update(); }
     } else if (which === 'bath') {
-      setLightEnabled('lamp-bath-vanity', on, 0.52);
+      setLightEnabled('lamp-bath-vanity', on, 0.78);
       const gb = mats.get('glow_bulb');
       if (gb) { gb.emissive.set(on ? 0.94 : 0.0, on ? 0.88 : 0.0, on ? 0.76 : 0.0); gb.update(); }
     } else if (which === 'hall_mirror') {
-      setLightEnabled('lamp-hall-mirror', on, 0.44);
+      setLightEnabled('lamp-hall-mirror', on, 0.58);
       const lw = mats.get('led_white_strip');
       if (lw) { lw.emissive.set(on ? 0.96 : 0.0, on ? 0.96 : 0.0, on ? 0.96 : 0.0); lw.update(); }
     }
@@ -5563,87 +5568,259 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       steamLedMat.update();
     }
 
-    // I) REALISTIC DYNAMIC LIGHTING SIMULATION (dramatic lights-on vs lights-off contrast + moody dim dusk + per-room darkness!)
+    // I) PHYSICALLY-BASED OUTSIDE-ONLY + REAL-FIXTURES + 3-BOUNCE RADIOSITY LIGHTING ENGINE
+    //    ZERO fake roof-penetrating global sun (`keyL=0`, `fillL=0`) and ZERO flat global daytime fill!
+    //    Outside daylight ONLY enters through the 4 real windows (modulated by each individual blind!),
+    //    casts real shadow-mapped sunbeams on desktop, and bounces realistically across rooms & doorways
+    //    (including dynamic bathroom door occlusion!).
     const effNight = Math.max(0, Math.min(1, effWx.night || 0));
     const effDusk = Math.max(0, Math.min(1, effWx.dusk || 0));
     const dayFactor = Math.max(0, 1.0 - effNight);
     const pureDay = Math.max(0, dayFactor - 0.65 * effDusk);
-    const activeRatio = countActiveRoomLightsRatio();
     const keyL = callbacks.keyLight && callbacks.keyLight.light;
     const fillL = callbacks.fillLight && callbacks.fillLight.light;
 
-    if (app && app.scene) {
-      // Keep global ambient & skybox genuinely low at dusk/night so turning OFF lights makes interior rooms moody & dark!
-      const skyBase = 0.005 + 0.50 * pureDay + 0.055 * effDusk;
-      const roomBounce = activeRatio * (0.09 + 0.03 * effNight);
-      app.scene.skyboxIntensity = Math.min(0.62, skyBase + roomBounce);
+    // 0) Disable fake global directional lights that used to shine right through the roof into the windowless office!
+    if (keyL) keyL.intensity = 0.0;
+    if (fillL) fillL.intensity = 0.0;
 
-      const ambR = 0.005 + 0.30 * pureDay + 0.048 * effDusk + activeRatio * 0.055;
-      const ambG = 0.006 + 0.30 * pureDay + 0.028 * effDusk + activeRatio * 0.048;
-      const ambB = 0.010 + 0.32 * pureDay + 0.026 * effDusk + activeRatio * 0.038;
-      app.scene.ambientLight.set(Math.min(0.42, ambR), Math.min(0.41, ambG), Math.min(0.40, ambB));
-    }
-    if (keyL) {
-      keyL.intensity = 0.004 + 0.44 * pureDay + 0.032 * effDusk + activeRatio * 0.045;
-    }
-    if (fillL) {
-      fillL.intensity = 0.002 + 0.18 * pureDay + 0.012 * effDusk + activeRatio * 0.025;
-    }
+    // Track per-room bounce luminance for local camera-room IBL adaptation & debug inspection
+    const roomBounceLum = { living: 0, kitchen: 0, hallway: 0, bath: 0, office: 0, bedroom: 0 };
 
     if (practicalLightsRoot) {
-      // Animate all 4 interactive Venetian blinds & modulate each room's window daylight accordingly!
-      let livOpenSum = 0, livCount = 0, bedOpenSum = 0, bedCount = 0;
+      // 1) Animate all 4 interactive Venetian blinds & read each individual window's transmission (`0.14` closed slats -> `1.00` wide open!)
+      const blindTrans = { win0: 0.45, win1: 1.0, winE_N: 0.16, winE_S: 0.18 };
+      let anyBlindMoved = false;
       for (const b of blinds) {
         const diff = b.targetDrop - b.curDrop;
         if (Math.abs(diff) > 0.001) {
           b.curDrop += diff * Math.min(1.0, safeDt * 5.2);
           b.ent.setLocalScale(1.0, b.curDrop, 1.0);
+          anyBlindMoved = true;
         }
         const openFrac = Math.max(0, Math.min(1, 1.0 - (b.curDrop - 0.06) / 0.92));
-        if (b.room === 'living') { livOpenSum += openFrac; livCount++; }
-        else if (b.room === 'bedroom') { bedOpenSum += openFrac; bedCount++; }
+        blindTrans[b.key] = 0.14 + 0.86 * openFrac;
       }
-      const livBlindGain = livCount > 0 ? (0.22 + 0.78 * (livOpenSum / livCount)) : 1.0;
-      const bedBlindGain = bedCount > 0 ? (0.22 + 0.78 * (bedOpenSum / bedCount)) : 1.0;
 
-      // 1) Window daylight / golden-hour dusk spill / moonlight (responsive to open/closed blinds!)
-      const winInt = 0.012 + 0.28 * pureDay + 0.13 * effDusk;
-      const winR = 0.36 * effNight * (1.0 - effDusk) + 0.96 * pureDay + 1.00 * effDusk;
-      const winG = 0.46 * effNight * (1.0 - effDusk) + 0.98 * pureDay + 0.56 * effDusk;
-      const winB = 0.72 * effNight * (1.0 - effDusk) + 1.00 * pureDay + 0.34 * effDusk;
-      for (const [nm, gain] of [['day-living-win', livBlindGain], ['day-bedroom-win', bedBlindGain]]) {
+      // 2) Real NYC East/West Solar Direction & Sky Colors (West = Living Room street, East = Bedroom courtyard)
+      let nyHour = 14.5;
+      if (timeOfDayMode === 'live') {
+        try {
+          const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hour12: false }).formatToParts(new Date());
+          const hh = Number(parts.find((p) => p.type === 'hour')?.value || 14);
+          const mm = Number(parts.find((p) => p.type === 'minute')?.value || 30);
+          nyHour = hh + mm / 60.0;
+        } catch (_) {}
+      } else if (timeOfDayMode === 'day') {
+        nyHour = 14.5; // Crisp early-afternoon sun on West living room + bright sky on East bedroom
+      } else if (timeOfDayMode === 'dusk') {
+        nyHour = 18.5; // Golden-hour West sunset pouring through living room windows
+      } else {
+        nyHour = 23.0;
+      }
+      const westSunDir = timeOfDayMode === 'dusk' ? 1.0 : Math.max(0.28, Math.min(1.0, (nyHour - 10.5) / 5.5));
+      const eastSunDir = timeOfDayMode === 'dusk' ? 0.12 : Math.max(0.22, Math.min(1.0, (16.5 - nyHour) / 6.0));
+      const cloudAtten = 1.0 - 0.45 * Math.max(0, Math.min(1, effWx.clouds || 0));
+
+      // Sky portal RGB & intensity (West vs East)
+      const wSkyR = 0.34 * effNight * (1 - effDusk) + 0.94 * pureDay + 1.00 * effDusk;
+      const wSkyG = 0.48 * effNight * (1 - effDusk) + 0.97 * pureDay + 0.56 * effDusk;
+      const wSkyB = 0.82 * effNight * (1 - effDusk) + 1.00 * pureDay + 0.30 * effDusk;
+      const eSkyR = 0.30 * effNight * (1 - effDusk) + 0.92 * pureDay + 0.62 * effDusk;
+      const eSkyG = 0.44 * effNight * (1 - effDusk) + 0.96 * pureDay + 0.58 * effDusk;
+      const eSkyB = 0.78 * effNight * (1 - effDusk) + 1.00 * pureDay + 0.88 * effDusk;
+
+      const wSkyBase = (0.045 + 1.92 * pureDay + 0.62 * effDusk) * (0.72 + 0.28 * cloudAtten);
+      const eSkyBase = (0.032 + 1.72 * pureDay + 0.20 * effDusk) * (0.72 + 0.28 * cloudAtten);
+
+      const portalCfg = [
+        ['day-win0-sky',   wSkyBase * blindTrans.win0,   wSkyR, wSkyG, wSkyB],
+        ['day-win1-sky',   wSkyBase * blindTrans.win1,   wSkyR, wSkyG, wSkyB],
+        ['day-winE-N-sky', eSkyBase * blindTrans.winE_N, eSkyR, eSkyG, eSkyB],
+        ['day-winE-S-sky', eSkyBase * blindTrans.winE_S, eSkyR, eSkyG, eSkyB],
+      ];
+      for (const [nm, inten, r, g, b] of portalCfg) {
         const le = practicalLightsRoot.findByName(nm);
         if (le && le.light) {
-          le.light.color = le.light.color.set(winR, winG, winB);
-          le.light.intensity = winInt * gain;
+          le.light.color = le.light.color.set(r, g, b);
+          le.light.intensity = inten;
         }
       }
-      // 2) Live LG OLED TV screen illumination (warm flickering orange firelight in fireplace mode, cool glow in Spotify/League, 0 when off!)
+
+      // 3) Real Outside Shadow-Casting Sunbeams (cast real window-frame & blind shadows onto the floor on desktop!)
+      const livBlindAvg = 0.5 * (blindTrans.win0 + blindTrans.win1);
+      const bedBlindAvg = 0.5 * (blindTrans.winE_N + blindTrans.winE_S);
+      const sunWInt = (2.45 * pureDay * westSunDir + 1.25 * effDusk * westSunDir) * cloudAtten * livBlindAvg;
+      const sunEInt = (2.10 * pureDay * eastSunDir + 0.18 * effDusk * eastSunDir) * cloudAtten * bedBlindAvg;
+      const sunR = 1.00;
+      const sunG = 0.94 * pureDay + 0.52 * effDusk + 0.40 * effNight;
+      const sunB = 0.82 * pureDay + 0.22 * effDusk + 0.60 * effNight;
+      for (const [nm, inten] of [['sun-west-living', sunWInt], ['sun-east-bedroom', sunEInt]]) {
+        const le = practicalLightsRoot.findByName(nm);
+        if (!le || !le.light) continue;
+        le.light.color = le.light.color.set(sunR, sunG, sunB);
+        le.light.intensity = inten;
+        const wantSunShadow = !isMobileGpu && inten > 0.08;
+        if (!shadowInitDone.has(nm)) {
+          shadowInitDone.add(nm);
+          le.light.shadowResolution = 1024;
+          le.light.shadowBias = 0.05;
+          le.light.normalOffsetBias = 0.02;
+          le.light.shadowDistance = 12.0;
+          le.light.castShadows = wantSunShadow;
+          if (wantSunShadow) le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
+        } else if (le.light.castShadows !== wantSunShadow) {
+          le.light.castShadows = wantSunShadow;
+          if (wantSunShadow) le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
+        } else if (wantSunShadow && anyBlindMoved) {
+          le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
+        }
+      }
+
+      // 4) Live LG OLED TV screen illumination + Office monitors + Tidbyt + Echo Dot + Kitchen digital clocks
+      let tvR = 0, tvG = 0, tvB = 0;
       const tvLe = practicalLightsRoot.findByName('elec-tv');
       if (tvLe && tvLe.light && liveTv) {
         const tm = liveTv.getMode();
         if (tm === 'fireplace') {
           const flk = 0.84 + 0.16 * Math.sin(totalTime * 7.8) * Math.cos(totalTime * 3.3);
+          const ti = (0.52 + 0.48 * effNight) * flk;
           tvLe.light.color = tvLe.light.color.set(1.0, 0.44 + 0.06 * flk, 0.14);
-          tvLe.light.intensity = (0.46 + 0.50 * effNight) * flk;
+          tvLe.light.intensity = ti;
+          tvR = ti * 1.0; tvG = ti * 0.47; tvB = ti * 0.14;
         } else if (tm === 'off') {
           tvLe.light.intensity = 0.0;
         } else {
+          const ti = 0.24 + 0.30 * effNight;
           tvLe.light.color = tvLe.light.color.set(0.46, 0.74, 1.0);
-          tvLe.light.intensity = 0.20 + 0.32 * effNight;
+          tvLe.light.intensity = ti;
+          tvR = ti * 0.46; tvG = ti * 0.74; tvB = ti * 1.0;
         }
       }
-      // 3) Office monitors (toggleable on/off!) + Tidbyt + Echo Dot + Kitchen digital clocks
+      const monInt = monitorsOn ? (0.34 + 0.24 * effNight) : 0.0;
       const monLe = practicalLightsRoot.findByName('elec-monitors');
-      if (monLe && monLe.light) monLe.light.intensity = monitorsOn ? (0.18 + 0.32 * effNight) : 0.0;
+      if (monLe && monLe.light) monLe.light.intensity = monInt;
+      const tidInt = 0.10 + 0.18 * effNight;
       const tidLe = practicalLightsRoot.findByName('elec-tidbyt');
-      if (tidLe && tidLe.light) tidLe.light.intensity = 0.10 + 0.18 * effNight;
+      if (tidLe && tidLe.light) tidLe.light.intensity = tidInt;
+      const echoInt = totalTime < echoSwirlUntil ? 0.40 : 0.09 + 0.16 * effNight;
       const echoLe = practicalLightsRoot.findByName('elec-echo');
-      if (echoLe && echoLe.light) echoLe.light.intensity = (totalTime < echoSwirlUntil ? 0.40 : 0.09 + 0.16 * effNight);
+      if (echoLe && echoLe.light) echoLe.light.intensity = echoInt;
+      const clkInt = 0.05 + 0.11 * effNight;
       const clkLe = practicalLightsRoot.findByName('elec-kitchen-clk');
-      if (clkLe && clkLe.light) clkLe.light.intensity = 0.05 + 0.11 * effNight;
+      if (clkLe && clkLe.light) clkLe.light.intensity = clkInt;
 
-      // 4) Permanent on-demand room shadows on desktop; single active-room shadow map on mobile/in-app browsers (4x less VRAM!)
+      // 5) REAL 3-BOUNCE PHYSICAL RADIOSITY SOLVER ACROSS ALL 6 ROOMS & REAL DOORWAYS!
+      //    Computes exact diffuse wall/ceiling bounce RGB from ONLY actual windows + active indoor fixtures!
+      const direct = {
+        living:  [0, 0, 0],
+        kitchen: [0, 0, 0],
+        hallway: [0, 0, 0],
+        bath:    [0, 0, 0],
+        office:  [0, 0, 0],
+        bedroom: [0, 0, 0],
+      };
+      const addFlux = (rm, inten, r, g, b) => {
+        const d = direct[rm];
+        d[0] += inten * r; d[1] += inten * g; d[2] += inten * b;
+      };
+      // Outside window daylight entering Living Room & Bedroom ONLY!
+      const wPortSum = wSkyBase * (blindTrans.win0 + blindTrans.win1) * 0.62;
+      const ePortSum = eSkyBase * (blindTrans.winE_N + blindTrans.winE_S) * 0.62;
+      addFlux('living',  wPortSum, wSkyR, wSkyG, wSkyB);
+      addFlux('living',  sunWInt * 0.55, sunR, sunG, sunB);
+      addFlux('bedroom', ePortSum, eSkyR, eSkyG, eSkyB);
+      addFlux('bedroom', sunEInt * 0.55, sunR, sunG, sunB);
+      // Real indoor lights & electronics in their exact rooms
+      if (ceilState.living)       addFlux('living',  0.92, 1.00, 0.92, 0.78);
+      if (lampState.living)       addFlux('living',  0.72, 1.00, 0.86, 0.64);
+      addFlux('living', 0.45, tvR, tvG, tvB);
+      addFlux('living', tidInt * 0.35, 1.00, 0.74, 0.42);
+      if (ceilState.kitchen_uc)   addFlux('kitchen', 0.74, 1.00, 0.92, 0.78);
+      if (ceilState.kitchen_ceil) addFlux('kitchen', 0.82, 1.00, 0.94, 0.84);
+      addFlux('kitchen', clkInt * 0.25, 0.38, 0.86, 1.00);
+      if (lampState.hall_mirror)  addFlux('hallway', 0.58, 1.00, 0.97, 0.92);
+      if (lampState.bath)         addFlux('bath',    0.78, 1.00, 0.94, 0.84);
+      if (ceilState.office)       addFlux('office',  0.88, 1.00, 0.92, 0.78);
+      if (lampState.office)       addFlux('office',  0.64, 1.00, 0.85, 0.62);
+      if (lampState.happylight)   addFlux('office',  0.46, 1.00, 0.97, 0.90);
+      if (hueBarsOn)              addFlux('office',  0.56, 1.00, 0.66, 0.34);
+      addFlux('office', monInt * 0.45, 0.80, 0.88, 1.00);
+      if (ceilState.bedroom)      addFlux('bedroom', 0.88, 1.00, 0.91, 0.76);
+      if (lampState.bedroom)      addFlux('bedroom', 0.68, 1.00, 0.82, 0.56);
+      addFlux('bedroom', echoInt * 0.25, 0.15, 0.82, 1.00);
+
+      // Physical doorway aperture coupling graph (including live bathroom door angle!)
+      const bathDoorFrac = Math.max(0.015, Math.min(1.0, bathDoorAngle / 92.0));
+      const links = [
+        ['living',  'kitchen', 0.42], // Wide open living-to-kitchen pass-through
+        ['kitchen', 'hallway', 0.26], // Open hallway entrance
+        ['hallway', 'bath',    0.24 * bathDoorFrac], // Dynamic hinged bathroom door!
+        ['hallway', 'office',  0.17], // Narrow railroad corridor into windowless office
+        ['office',  'bedroom', 0.22], // Bedroom doorway opening
+      ];
+      const wallAlb = [0.56, 0.52, 0.47]; // Warm NYC plaster drywall + oak floor diffuse reflectance
+      const rooms = ['living', 'kitchen', 'hallway', 'bath', 'office', 'bedroom'];
+      let rad = {};
+      const bounceAcc = {};
+      for (const rm of rooms) {
+        rad[rm] = [direct[rm][0], direct[rm][1], direct[rm][2]];
+        bounceAcc[rm] = [0, 0, 0];
+      }
+      // 3 physical diffuse bounce passes
+      for (let iter = 0; iter < 3; iter++) {
+        const next = {};
+        for (const rm of rooms) next[rm] = [0, 0, 0];
+        for (const rm of rooms) {
+          // Self-room wall/floor/ceiling bounce
+          for (let c = 0; c < 3; c++) next[rm][c] += rad[rm][c] * 0.34 * wallAlb[c];
+        }
+        for (const [a, b, ap] of links) {
+          for (let c = 0; c < 3; c++) {
+            next[b][c] += rad[a][c] * ap * wallAlb[c];
+            next[a][c] += rad[b][c] * ap * wallAlb[c];
+          }
+        }
+        for (const rm of rooms) {
+          for (let c = 0; c < 3; c++) bounceAcc[rm][c] += next[rm][c];
+        }
+        rad = next;
+      }
+
+      // Apply solved bounce RGB to the 6 soft room bounce lights (with soft physical saturation rolloff)
+      for (const rm of rooms) {
+        const ba = bounceAcc[rm];
+        const peak = Math.max(ba[0], ba[1], ba[2], 1e-5);
+        // Smooth physical compression so bright rooms stay airy without clipping while dim rooms stay genuinely moody!
+        const inten = Math.min(0.68, peak / (1.0 + 0.45 * peak) * 0.78);
+        roomBounceLum[rm] = inten;
+        const le = practicalLightsRoot.findByName(`bounce-${rm}`);
+        if (le && le.light) {
+          le.light.color = le.light.color.set(ba[0] / peak, ba[1] / peak, ba[2] / peak);
+          le.light.intensity = inten;
+        }
+      }
+
+      // 6) Local camera-room IBL & minimal dark-floor ambient (strictly follows the ACTUAL light in the room you're in!)
+      if (app && app.scene) {
+        let localLum = roomBounceLum.living;
+        if (cameraEntity) {
+          toL(cameraEntity.getPosition(), tmpCamLocal);
+          const cu = tmpCamLocal[0], cw = tmpCamLocal[2];
+          if (cu >= -0.7 && cu <= 1.4 && cw < 0.25) localLum = roomBounceLum.bath;
+          else if (cu < -2.9) localLum = roomBounceLum.living;
+          else if (cu < -0.8) localLum = roomBounceLum.kitchen;
+          else if (cu < 1.5) localLum = roomBounceLum.hallway;
+          else if (cu < 4.1) localLum = roomBounceLum.office;
+          else localLum = roomBounceLum.bedroom;
+        }
+        const skyTgt = Math.min(0.28, 0.025 + localLum * 0.42);
+        app.scene.skyboxIntensity += (skyTgt - app.scene.skyboxIntensity) * Math.min(1.0, safeDt * 4.5);
+        const ambFloor = 0.012 + localLum * 0.045;
+        app.scene.ambientLight.set(ambFloor, ambFloor * 1.01, ambFloor * 1.05);
+      }
+
+      // 7) Permanent on-demand room shadows on desktop; single active-room shadow map on mobile/in-app browsers (4x less VRAM!)
       let mobileActiveRoomLight = null;
       if (isMobileGpu && cameraEntity) {
         toL(cameraEntity.getPosition(), tmpCamLocal);
@@ -5679,13 +5856,14 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     }
 
     // Sync 3D exterior brownstone lit windows & facade ambient warmth to live/selected day/dusk/night
-    const extLitMat = mats.get('ext_win_lit');
+    // (Boosted cleanly in daytime since fake global directional `keyL` is now 0!)
+      const extLitMat = mats.get('ext_win_lit');
     if (extLitMat) {
-      const litGain = 0.25 + 1.00 * effNight + 0.48 * effDusk;
+      const litGain = 0.04 + 0.96 * effNight + 0.48 * effDusk;
       extLitMat.emissive.set(0.95 * litGain, 0.78 * litGain, 0.48 * litGain);
       extLitMat.update();
     }
-    const dayScale = Math.max(0.08, 1.0 - 0.86 * effNight);
+    const dayScale = Math.max(0.08, 1.0 - 0.86 * effNight) * (1.0 + 0.78 * pureDay);
     for (const [mName, baseRgb] of [
       ['ext_brick_red', [0.22, 0.14, 0.11]],
       ['ext_brick_brown', [0.19, 0.15, 0.12]],
@@ -5698,8 +5876,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       const em = mats.get(mName);
       if (em) {
         em.emissive.set(
-          baseRgb[0] * dayScale + 0.08 * effDusk,
-          baseRgb[1] * dayScale + 0.04 * effDusk,
+          baseRgb[0] * dayScale + 0.10 * effDusk,
+          baseRgb[1] * dayScale + 0.05 * effDusk,
           baseRgb[2] * dayScale
         );
         em.update();

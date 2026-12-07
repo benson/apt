@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live37';
+import { createLiveWorld } from './live_world.js?v=live38';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -1108,29 +1108,34 @@ function ensurePracticalRoomLights() {
     practicalLightsRoot = new pc.Entity('practical-room-lights');
     app.root.addChild(practicalLightsRoot);
     const specs = [
-      // [name, localU, localY, localW, r, g, b, intensity, range] — full realistic practical + Hue + electronics lighting rig!
+      // [name, localU, localY, localW, r, g, b, intensity, range] — physically calibrated indoor fixtures + 6-room radiosity bounce!
       // 1) Room ceiling fixtures & practical lamps (ALL turn to 0.0 when switched off!)
-      ['lamp-living-west',  -5.45, 1.56,  0.85, 1.00, 0.87, 0.68, 0.54, 5.2],
-      ['ceil-living',       -4.75, 2.28,  0.20, 1.00, 0.92, 0.78, 0.62, 6.2],
-      ['day-living-win',    -5.80, 1.70, -0.05, 0.96, 0.98, 1.00, 0.28, 5.0],
-      ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.92, 0.78, 0.52, 4.2],
+      ['lamp-living-west',  -5.45, 1.56,  0.85, 1.00, 0.86, 0.64, 0.72, 5.4],
+      ['ceil-living',       -4.75, 2.28,  0.20, 1.00, 0.92, 0.78, 0.92, 6.4],
+      ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.92, 0.78, 0.74, 4.4],
       ['ceil-kitchen',      -2.05, 2.58, -0.15, 1.00, 0.94, 0.84, 0.00, 5.0], // Off by default
-      ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.52, 3.8],
-      ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.44, 3.6],
-      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.86, 0.64, 0.48, 2.45],
-      ['ceil-office',        2.76, 2.28, -0.10, 1.00, 0.92, 0.78, 0.56, 3.10],
-      ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.30, 1.35],
-      ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.92, 0.80, 0.00, 3.2], // Controlled with bedroom ceiling
-      ['ceil-bedroom',       6.20, 2.28,  0.25, 1.00, 0.91, 0.76, 0.56, 5.2],
-      ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.82, 0.56, 0.50, 4.4],
-      ['day-bedroom-win',    7.45, 1.65,  0.05, 0.96, 0.98, 1.00, 0.24, 4.8],
+      ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.78, 3.8],
+      ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.58, 3.6],
+      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.85, 0.62, 0.64, 2.85],
+      ['ceil-office',        2.76, 2.28, -0.10, 1.00, 0.92, 0.78, 0.88, 3.60],
+      ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.46, 1.65],
+      ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.92, 0.80, 0.00, 3.4], // Controlled with bedroom ceiling
+      ['ceil-bedroom',       6.20, 2.28,  0.25, 1.00, 0.91, 0.76, 0.88, 5.4],
+      ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.82, 0.56, 0.68, 4.4],
       // 2) Twin horizontal Philips Hue Play Light Bars angled 45° back behind office monitors for soft wall-wash bias lighting!
-      ['hue-bar-L',          2.74, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 1.80],
-      ['hue-bar-R',          3.30, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 1.40],
-      // 3) Real Electronics Lights (the ONLY lights left glowing when all room lights are off at night!)
-      ['elec-tidbyt',       -3.83, 1.60, -0.66, 1.00, 0.74, 0.42, 0.14, 1.5],
-      ['elec-echo',          7.50, 0.86,  1.32, 0.15, 0.82, 1.00, 0.12, 1.3],
-      ['elec-kitchen-clk',  -1.95, 1.32, -0.78, 0.38, 0.86, 1.00, 0.08, 1.5],
+      ['hue-bar-L',          2.74, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 1.90],
+      ['hue-bar-R',          3.30, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 1.55],
+      // 3) Real Electronics Lights (the ONLY indoor lights left glowing when all room lights are off!)
+      ['elec-tidbyt',       -3.83, 1.60, -0.66, 1.00, 0.74, 0.42, 0.14, 1.6],
+      ['elec-echo',          7.50, 0.86,  1.32, 0.15, 0.82, 1.00, 0.12, 1.4],
+      ['elec-kitchen-clk',  -1.95, 1.32, -0.78, 0.38, 0.86, 1.00, 0.08, 1.6],
+      // 4) Real Multi-Bounce Diffuse Wall/Ceiling Radiosity Nodes (driven live by 3-bounce physical energy solver — 0 when dark!)
+      ['bounce-living',     -4.65, 1.48,  0.15, 0.96, 0.95, 0.92, 0.0, 5.4],
+      ['bounce-kitchen',    -2.15, 1.45, -0.15, 0.96, 0.95, 0.92, 0.0, 3.5],
+      ['bounce-hallway',    -0.05, 1.45,  0.76, 0.96, 0.95, 0.92, 0.0, 2.8],
+      ['bounce-bath',        0.35, 1.42, -0.55, 0.96, 0.95, 0.92, 0.0, 2.1],
+      ['bounce-office',      2.76, 1.46, -0.05, 0.96, 0.95, 0.92, 0.0, 3.3],
+      ['bounce-bedroom',     6.10, 1.48,  0.25, 0.96, 0.95, 0.92, 0.0, 4.6],
     ];
     for (const [name, u, y, w, r, g, b, intensity, range] of specs) {
       const wp = mulMat3Vec(collisionGrid.R_l2w, u, y, w);
@@ -1145,13 +1150,21 @@ function ensurePracticalRoomLights() {
       ent.setPosition(wp[0], wp[1], wp[2]);
       practicalLightsRoot.addChild(ent);
     }
-    // Directional wide-cone screen emitters (`spot` lights facing OUTWARD into the room so screens never reflect their own light!)
-    const screenSpots = [
-      // [name, posU, posY, posW, tgtU, tgtY, tgtW, r, g, b, intensity, range]
-      ['elec-tv',       -5.26, 1.00, -0.64, -4.40, 0.72, 1.05, 0.48, 0.72, 1.00, 0.42, 5.2],
-      ['elec-monitors',  3.02, 1.08, -0.96,  3.02, 0.78, 0.35, 0.80, 0.88, 1.00, 0.38, 2.3],
+    // Directional wide-cone emitters: 2 real screens + 4 physical Window Sky Portals + 2 Outside Shadow-Casting Sunbeams!
+    const spotSpecs = [
+      // [name, posU, posY, posW, tgtU, tgtY, tgtW, r, g, b, intensity, range, inner, outer]
+      ['elec-tv',          -5.26, 1.00, -0.64, -4.40, 0.72,  1.05, 0.48, 0.72, 1.00, 0.42, 5.2, 52, 80],
+      ['elec-monitors',     3.02, 1.08, -0.96,  3.02, 0.78,  0.35, 0.80, 0.88, 1.00, 0.44, 2.5, 52, 80],
+      // 4 Physical Window Sky Portals (ONLY at the 4 actual window glass openings, aimed inward into each windowed room!)
+      ['day-win0-sky',     -6.06, 1.88, -0.64, -3.40, 1.12, -0.25, 0.90, 0.96, 1.00, 0.00, 7.6, 46, 80],
+      ['day-win1-sky',     -6.06, 1.82,  0.88, -3.40, 1.08,  0.50, 0.90, 0.96, 1.00, 0.00, 7.8, 46, 80],
+      ['day-winE-N-sky',    7.70, 1.80, -0.69,  5.20, 1.08, -0.35, 0.90, 0.96, 1.00, 0.00, 6.6, 46, 80],
+      ['day-winE-S-sky',    7.70, 1.80,  0.79,  5.20, 1.08,  0.42, 0.90, 0.96, 1.00, 0.00, 6.6, 46, 80],
+      // 2 Real Outside Shadow-Casting Sunbeams (positioned OUTSIDE apartment walls so frames/blinds/walls cast true sun shafts!)
+      ['sun-west-living',  -8.90, 3.65,  0.35, -4.15, 0.35,  0.15, 1.00, 0.95, 0.86, 0.00, 15.0, 24, 46],
+      ['sun-east-bedroom', 10.40, 3.55,  0.10,  5.95, 0.45,  0.15, 1.00, 0.95, 0.86, 0.00, 14.5, 24, 46],
     ];
-    for (const [name, pu, py, pw, tu, ty, tw, r, g, b, intensity, range] of screenSpots) {
+    for (const [name, pu, py, pw, tu, ty, tw, r, g, b, intensity, range, inner, outer] of spotSpecs) {
       const wp = mulMat3Vec(collisionGrid.R_l2w, pu, py, pw);
       const wt = mulMat3Vec(collisionGrid.R_l2w, tu, ty, tw);
       const ent = new pc.Entity(name);
@@ -1160,8 +1173,8 @@ function ensurePracticalRoomLights() {
         color: new pc.Color(r, g, b),
         intensity,
         range,
-        innerConeAngle: 52,
-        outerConeAngle: 80,
+        innerConeAngle: inner,
+        outerConeAngle: outer,
         castShadows: false,
       });
       ent.setPosition(wp[0], wp[1], wp[2]);
@@ -1240,7 +1253,7 @@ async function setViewMode(mode) {
     const rawHybridUrl = useMobileAsset
       ? './assets/apartment_mobile.glb'
       : ((sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_desktop.glb');
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live37` : `${rawHybridUrl}?v=live37`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live38` : `${rawHybridUrl}?v=live38`;
     setLoading(true, 'loading apartment…', 22);
     try {
       await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity, null, (received, total) => {
