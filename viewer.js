@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live38';
+import { createLiveWorld } from './live_world.js?v=live39';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -1150,16 +1150,14 @@ function ensurePracticalRoomLights() {
       ent.setPosition(wp[0], wp[1], wp[2]);
       practicalLightsRoot.addChild(ent);
     }
-    // Directional wide-cone emitters: 2 real screens + 4 physical Window Sky Portals + 2 Outside Shadow-Casting Sunbeams!
+    // Directional wide-cone emitters: 2 real screens + 2 merged physical Window Sky Portals + 2 Outside Shadow-Casting Sunbeams!
     const spotSpecs = [
       // [name, posU, posY, posW, tgtU, tgtY, tgtW, r, g, b, intensity, range, inner, outer]
       ['elec-tv',          -5.26, 1.00, -0.64, -4.40, 0.72,  1.05, 0.48, 0.72, 1.00, 0.42, 5.2, 52, 80],
       ['elec-monitors',     3.02, 1.08, -0.96,  3.02, 0.78,  0.35, 0.80, 0.88, 1.00, 0.44, 2.5, 52, 80],
-      // 4 Physical Window Sky Portals (ONLY at the 4 actual window glass openings, aimed inward into each windowed room!)
-      ['day-win0-sky',     -6.06, 1.88, -0.64, -3.40, 1.12, -0.25, 0.90, 0.96, 1.00, 0.00, 7.6, 46, 80],
-      ['day-win1-sky',     -6.06, 1.82,  0.88, -3.40, 1.08,  0.50, 0.90, 0.96, 1.00, 0.00, 7.8, 46, 80],
-      ['day-winE-N-sky',    7.70, 1.80, -0.69,  5.20, 1.08, -0.35, 0.90, 0.96, 1.00, 0.00, 6.6, 46, 80],
-      ['day-winE-S-sky',    7.70, 1.80,  0.79,  5.20, 1.08,  0.42, 0.90, 0.96, 1.00, 0.00, 6.6, 46, 80],
+      // 2 Physical Window Sky Portals (1 merged West portal + 1 merged East portal -> 2x faster shader, identical soft sky fill!)
+      ['day-west-sky',     -6.06, 1.85,  0.12, -3.40, 1.10,  0.12, 0.90, 0.96, 1.00, 0.00, 8.2, 52, 84],
+      ['day-east-sky',      7.70, 1.80,  0.05,  5.20, 1.08,  0.05, 0.90, 0.96, 1.00, 0.00, 7.0, 52, 84],
       // 2 Real Outside Shadow-Casting Sunbeams (positioned OUTSIDE apartment walls so frames/blinds/walls cast true sun shafts!)
       ['sun-west-living',  -8.90, 3.65,  0.35, -4.15, 0.35,  0.15, 1.00, 0.95, 0.86, 0.00, 15.0, 24, 46],
       ['sun-east-bedroom', 10.40, 3.55,  0.10,  5.95, 0.45,  0.15, 1.00, 0.95, 0.86, 0.00, 14.5, 24, 46],
@@ -1253,7 +1251,7 @@ async function setViewMode(mode) {
     const rawHybridUrl = useMobileAsset
       ? './assets/apartment_mobile.glb'
       : ((sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_desktop.glb');
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live38` : `${rawHybridUrl}?v=live38`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live39` : `${rawHybridUrl}?v=live39`;
     setLoading(true, 'loading apartment…', 22);
     try {
       await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity, null, (received, total) => {

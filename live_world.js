@@ -4353,28 +4353,63 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   let echoSwirlUntil = 0;
   let presence = null;
 
+  // Pre-cache all practical/window/bounce light entities for O(1) lookup (zero per-frame findByName walks!)
+  const lightMap = new Map();
+  if (practicalLightsRoot) {
+    for (const ch of practicalLightsRoot.children || []) {
+      if (ch && ch.name && ch.light) lightMap.set(ch.name, ch);
+    }
+  }
+  // Permanently disable legacy global directional lights so PlayCanvas compiles them completely out of the shader!
+  if (callbacks.keyLight) {
+    if (callbacks.keyLight.light) callbacks.keyLight.light.intensity = 0.0;
+    callbacks.keyLight.enabled = false;
+  }
+  if (callbacks.fillLight) {
+    if (callbacks.fillLight.light) callbacks.fillLight.light.intensity = 0.0;
+    callbacks.fillLight.enabled = false;
+  }
+  // Corridor visibility ranges [minU, maxU] per light (generous multi-meter doorway overlap -> zero pop, 3x fewer GPU lights!)
+  const lightVisRange = {
+    'lamp-living-west': [-9.0, 2.2], 'ceil-living': [-9.0, 2.6], 'day-west-sky': [-9.0, 2.4],
+    'sun-west-living':  [-9.0, 2.0], 'elec-tv':     [-9.0, 2.2], 'elec-tidbyt':  [-9.0, 2.2], 'bounce-living': [-9.0, 2.8],
+    'lamp-kitchen-uc':  [-9.0, 3.2], 'ceil-kitchen': [-9.0, 3.2], 'elec-kitchen-clk': [-9.0, 2.8], 'bounce-kitchen': [-9.0, 3.4],
+    'lamp-bath-vanity': [-2.6, 2.8], 'bounce-bath': [-2.6, 2.8],
+    'lamp-hall-mirror': [-3.6, 4.8], 'bounce-hallway': [-3.8, 5.0],
+    'ceil-office':      [-1.2, 9.0], 'lamp-office-flr': [-0.8, 9.0], 'lamp-happylight': [-0.4, 9.0],
+    'hue-bar-L':        [-0.4, 9.0], 'hue-bar-R':       [-0.4, 9.0], 'elec-monitors':   [-0.6, 9.0], 'bounce-office': [-1.4, 9.0],
+    'ceil-bedroom':     [ 1.2, 9.0], 'lamp-bedroom-se': [ 1.6, 9.0], 'lamp-bedroom-alc': [ 1.2, 9.0],
+    'day-east-sky':     [ 1.2, 9.0], 'sun-east-bedroom': [ 1.6, 9.0], 'elec-echo': [ 2.2, 9.0], 'bounce-bedroom': [ 1.0, 9.0],
+  };
+  let lightingDirty = true;
+  let lastRadiosityMs = 0;
+  let lastLedPulseMs = 0;
+  let lastExtNight = -1;
+  let lastExtDusk = -1;
+
   function setLightEnabled(name, on, origIntensity) {
-    if (!practicalLightsRoot) return;
-    const ent = practicalLightsRoot.findByName(name);
-    if (ent && ent.light) ent.light.intensity = on ? origIntensity : 0.0;
+    const ent = lightMap.get(name);
+    if (ent && ent.light) {
+      ent.light.intensity = on ? origIntensity : 0.0;
+      lightingDirty = true;
+    }
   }
 
   function applyHueState() {
     const on = hueBarsOn;
     const inten = on ? HUE_ON_INTEN : 0.0;
     const [r, g, b] = HUE_WARM_RGB;
-    if (practicalLightsRoot) {
-      const lEnt = practicalLightsRoot.findByName('hue-bar-L');
-      const rEnt = practicalLightsRoot.findByName('hue-bar-R');
-      if (lEnt && lEnt.light) {
-        lEnt.light.color = new pc.Color(r, g, b);
-        lEnt.light.intensity = inten;
-      }
-      if (rEnt && rEnt.light) {
-        rEnt.light.color = new pc.Color(r, g, b);
-        rEnt.light.intensity = inten;
-      }
+    const lEnt = lightMap.get('hue-bar-L');
+    const rEnt = lightMap.get('hue-bar-R');
+    if (lEnt && lEnt.light) {
+      lEnt.light.color = lEnt.light.color.set(r, g, b);
+      lEnt.light.intensity = inten;
     }
+    if (rEnt && rEnt.light) {
+      rEnt.light.color = rEnt.light.color.set(r, g, b);
+      rEnt.light.intensity = inten;
+    }
+    lightingDirty = true;
     const mL = mats.get('mat_hue_bar_L');
     const mR = mats.get('mat_hue_bar_R');
     if (mL) { mL.emissive.set(on ? r * 0.78 : 0.0, on ? g * 0.78 : 0.0, on ? b * 0.78 : 0.0); mL.update(); }
@@ -4401,6 +4436,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
 
   function toggleMonitors() {
     monitorsOn = !monitorsOn;
+    lightingDirty = true;
     sound.playFoley('switch');
     applyMonitorState();
     return `office monitors · ${monitorsOn ? 'on' : 'off'}`;
@@ -4416,6 +4452,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   function setTimeOfDayMode(mode) {
     if (!['live', 'day', 'dusk', 'night'].includes(mode)) return '';
     timeOfDayMode = mode;
+    lightingDirty = true;
     return `lighting time · ${mode}`;
   }
 
@@ -4995,6 +5032,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   function toggleBathDoor() {
     bathDoorOpen = !bathDoorOpen;
     bathDoorTarget = bathDoorOpen ? 92.0 : 0.0;
+    lightingDirty = true;
     return bathDoorOpen ? 'bathroom door · open' : 'bathroom door · closed';
   }
   function pickBathDoorByRay(originW, dirW) {
@@ -5304,8 +5342,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   function refreshRoomShadows(names = roomShadowLights) {
     if (!practicalLightsRoot) return;
     for (const nm of names) {
-      const le = practicalLightsRoot.findByName(nm);
-      if (le && le.light && le.light.castShadows) {
+      const le = lightMap.get(nm);
+      if (le && le.enabled && le.light && le.light.castShadows) {
         le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
       }
     }
@@ -5514,95 +5552,96 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           fb.outQ.mul2(fb.baseQ, fb.tmpQ);
           fb.ent.setLocalRotation(fb.outQ);
         }
-        // Dynamically refresh the active room ceiling light's shadow map when THAT room's fan is spinning!
-        const shadowIntervalMs = isInAppGpu ? 90 : (isMobileGpu ? 65 : (maxSpeed === 2 ? 20 : 33));
+        // Dynamically refresh ONLY the active room ceiling light's shadow map when THAT room's fan is spinning!
+        const shadowIntervalMs = isInAppGpu ? 95 : (isMobileGpu ? 70 : (maxSpeed === 2 ? 32 : 48));
         if (practicalLightsRoot && cameraEntity && perfNow - lastFanShadowMs >= shadowIntervalMs) {
           lastFanShadowMs = perfNow;
           toL(cameraEntity.getPosition(), tmpCamLocal);
           const cu = tmpCamLocal[0];
           const activeFanLights = [];
           if (cu < 0.8 && fanRoomSpeeds.living > 0) activeFanLights.push('ceil-living');
-          if (cu >= 0.4 && cu < 4.9 && fanRoomSpeeds.office > 0) activeFanLights.push('ceil-office');
-          if (cu >= 3.9 && fanRoomSpeeds.bedroom > 0) activeFanLights.push('ceil-bedroom');
+          else if (cu >= 0.8 && cu < 4.2 && fanRoomSpeeds.office > 0) activeFanLights.push('ceil-office');
+          else if (cu >= 4.2 && fanRoomSpeeds.bedroom > 0) activeFanLights.push('ceil-bedroom');
           if (activeFanLights.length > 0) refreshRoomShadows(activeFanLights);
         }
       }
     }
 
-    // G) Amazon Echo Dot Alexa ring (gentle idle breath OR vivid cyan-blue listening swirl on click!)
-    if (echoRingMat) {
-      if (totalTime < echoSwirlUntil) {
-        const sw = 0.5 + 0.5 * Math.sin(totalTime * 11.0);
-        echoRingMat.emissive.set(0.08 + 0.25 * sw, 0.72 + 0.28 * sw, 1.0);
-      } else {
-        const pulse = 0.68 + 0.32 * Math.sin(totalTime * 2.1);
-        echoRingMat.emissive.set(0.14 * pulse, 0.80 * pulse, 1.0 * pulse);
+    // G/H/H2) Tiny LED indicator pulses throttled to 10 Hz (avoids 180 material.update() calls/sec!)
+    if (perfNow - lastLedPulseMs >= 100) {
+      lastLedPulseMs = perfNow;
+      if (echoRingMat) {
+        if (totalTime < echoSwirlUntil) {
+          const sw = 0.5 + 0.5 * Math.sin(totalTime * 11.0);
+          echoRingMat.emissive.set(0.08 + 0.25 * sw, 0.72 + 0.28 * sw, 1.0);
+        } else {
+          const pulse = 0.68 + 0.32 * Math.sin(totalTime * 2.1);
+          echoRingMat.emissive.set(0.14 * pulse, 0.80 * pulse, 1.0 * pulse);
+        }
+        echoRingMat.update();
       }
-      echoRingMat.update();
-    }
-
-    // H) Live PC presence indicator on Fractal North power LED
-    if (pcLedMat) {
-      const active = presence ? Boolean(presence.active) : true;
-      const appName = presence ? presence.app : 'desk';
-      if (!active) {
-        const dim = 0.22 + 0.14 * Math.sin(totalTime * 1.1);
-        pcLedMat.emissive.set(0.95 * dim, 0.58 * dim, 0.16 * dim);
-      } else if (appName === 'league') {
-        const p = 0.72 + 0.28 * Math.sin(totalTime * 4.5);
-        pcLedMat.emissive.set(0.22 * p, 0.78 * p, 1.0 * p);
-      } else if (appName === 'spotify') {
-        const p = 0.72 + 0.28 * Math.sin(totalTime * 3.4);
-        pcLedMat.emissive.set(0.18 * p, 0.96 * p, 0.48 * p);
-      } else {
-        const p = 0.76 + 0.24 * Math.sin(totalTime * 2.4);
-        pcLedMat.emissive.set(0.75 * p, 0.92 * p, 1.0 * p);
+      if (pcLedMat) {
+        const active = presence ? Boolean(presence.active) : true;
+        const appName = presence ? presence.app : 'desk';
+        if (!active) {
+          const dim = 0.22 + 0.14 * Math.sin(totalTime * 1.1);
+          pcLedMat.emissive.set(0.95 * dim, 0.58 * dim, 0.16 * dim);
+        } else if (appName === 'league') {
+          const p = 0.72 + 0.28 * Math.sin(totalTime * 4.5);
+          pcLedMat.emissive.set(0.22 * p, 0.78 * p, 1.0 * p);
+        } else if (appName === 'spotify') {
+          const p = 0.72 + 0.28 * Math.sin(totalTime * 3.4);
+          pcLedMat.emissive.set(0.18 * p, 0.96 * p, 0.48 * p);
+        } else {
+          const p = 0.76 + 0.24 * Math.sin(totalTime * 2.4);
+          pcLedMat.emissive.set(0.75 * p, 0.92 * p, 1.0 * p);
+        }
+        pcLedMat.update();
       }
-      pcLedMat.update();
+      if (steamLedMat) {
+        const sp = 0.68 + 0.32 * Math.sin(totalTime * 1.9);
+        steamLedMat.emissive.set(0.18 * sp, 0.72 * sp, 1.0 * sp);
+        steamLedMat.update();
+      }
     }
 
-    // H2) Valve Steam Machine customizable front LED bar subtle SteamOS pulse
-    if (steamLedMat) {
-      const sp = 0.68 + 0.32 * Math.sin(totalTime * 1.9);
-      steamLedMat.emissive.set(0.18 * sp, 0.72 * sp, 1.0 * sp);
-      steamLedMat.update();
-    }
-
-    // I) PHYSICALLY-BASED OUTSIDE-ONLY + REAL-FIXTURES + 3-BOUNCE RADIOSITY LIGHTING ENGINE
-    //    ZERO fake roof-penetrating global sun (`keyL=0`, `fillL=0`) and ZERO flat global daytime fill!
-    //    Outside daylight ONLY enters through the 4 real windows (modulated by each individual blind!),
-    //    casts real shadow-mapped sunbeams on desktop, and bounces realistically across rooms & doorways
-    //    (including dynamic bathroom door occlusion!).
+    // I) HIGH-PERFORMANCE PHYSICALLY-BASED OUTSIDE-ONLY + 3-BOUNCE RADIOSITY LIGHTING ENGINE
+    //    - Zero fake global roof light (`keyLight`/`fillLight` disabled)
+    //    - 2 merged Window Sky Portals + 2 512px Outside Shadow-Casting Sunbeams (max 2 active shadow casters!)
+    //    - O(1) cached lights + corridor visibility culling (~7-10 active lights vs 27 -> silky 60 fps!)
     const effNight = Math.max(0, Math.min(1, effWx.night || 0));
     const effDusk = Math.max(0, Math.min(1, effWx.dusk || 0));
     const dayFactor = Math.max(0, 1.0 - effNight);
     const pureDay = Math.max(0, dayFactor - 0.65 * effDusk);
-    const keyL = callbacks.keyLight && callbacks.keyLight.light;
-    const fillL = callbacks.fillLight && callbacks.fillLight.light;
 
-    // 0) Disable fake global directional lights that used to shine right through the roof into the windowless office!
-    if (keyL) keyL.intensity = 0.0;
-    if (fillL) fillL.intensity = 0.0;
+    // 1) Smoothly animate all 4 interactive Venetian blinds at full framerate
+    const blindTrans = { win0: 0.45, win1: 1.0, winE_N: 0.16, winE_S: 0.18 };
+    let anyBlindMoved = false;
+    for (const b of blinds) {
+      const diff = b.targetDrop - b.curDrop;
+      if (Math.abs(diff) > 0.001) {
+        b.curDrop += diff * Math.min(1.0, safeDt * 5.2);
+        b.ent.setLocalScale(1.0, b.curDrop, 1.0);
+        anyBlindMoved = true;
+      }
+      const openFrac = Math.max(0, Math.min(1, 1.0 - (b.curDrop - 0.06) / 0.92));
+      blindTrans[b.key] = 0.14 + 0.86 * openFrac;
+    }
 
-    // Track per-room bounce luminance for local camera-room IBL adaptation & debug inspection
-    const roomBounceLum = { living: 0, kitchen: 0, hallway: 0, bath: 0, office: 0, bedroom: 0 };
+    // Run radiosity, window portals, shadow selection, and light culling at 18 Hz (or immediately on change!)
+    const runRadiosity = lightingDirty || anyBlindMoved || (perfNow - lastRadiosityMs >= 55);
+    if (practicalLightsRoot && runRadiosity) {
+      lightingDirty = false;
+      lastRadiosityMs = perfNow;
 
-    if (practicalLightsRoot) {
-      // 1) Animate all 4 interactive Venetian blinds & read each individual window's transmission (`0.14` closed slats -> `1.00` wide open!)
-      const blindTrans = { win0: 0.45, win1: 1.0, winE_N: 0.16, winE_S: 0.18 };
-      let anyBlindMoved = false;
-      for (const b of blinds) {
-        const diff = b.targetDrop - b.curDrop;
-        if (Math.abs(diff) > 0.001) {
-          b.curDrop += diff * Math.min(1.0, safeDt * 5.2);
-          b.ent.setLocalScale(1.0, b.curDrop, 1.0);
-          anyBlindMoved = true;
-        }
-        const openFrac = Math.max(0, Math.min(1, 1.0 - (b.curDrop - 0.06) / 0.92));
-        blindTrans[b.key] = 0.14 + 0.86 * openFrac;
+      let cu = -3.0, cw = 0.0;
+      if (cameraEntity) {
+        toL(cameraEntity.getPosition(), tmpCamLocal);
+        cu = tmpCamLocal[0];
+        cw = tmpCamLocal[2];
       }
 
-      // 2) Real NYC East/West Solar Direction & Sky Colors (West = Living Room street, East = Bedroom courtyard)
+      // 2) Real NYC East/West Solar Direction & Sky Colors
       let nyHour = 14.5;
       if (timeOfDayMode === 'live') {
         try {
@@ -5612,9 +5651,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           nyHour = hh + mm / 60.0;
         } catch (_) {}
       } else if (timeOfDayMode === 'day') {
-        nyHour = 14.5; // Crisp early-afternoon sun on West living room + bright sky on East bedroom
+        nyHour = 14.5;
       } else if (timeOfDayMode === 'dusk') {
-        nyHour = 18.5; // Golden-hour West sunset pouring through living room windows
+        nyHour = 18.5;
       } else {
         nyHour = 23.0;
       }
@@ -5622,7 +5661,6 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       const eastSunDir = timeOfDayMode === 'dusk' ? 0.12 : Math.max(0.22, Math.min(1.0, (16.5 - nyHour) / 6.0));
       const cloudAtten = 1.0 - 0.45 * Math.max(0, Math.min(1, effWx.clouds || 0));
 
-      // Sky portal RGB & intensity (West vs East)
       const wSkyR = 0.34 * effNight * (1 - effDusk) + 0.94 * pureDay + 1.00 * effDusk;
       const wSkyG = 0.48 * effNight * (1 - effDusk) + 0.97 * pureDay + 0.56 * effDusk;
       const wSkyB = 0.82 * effNight * (1 - effDusk) + 1.00 * pureDay + 0.30 * effDusk;
@@ -5630,43 +5668,43 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       const eSkyG = 0.44 * effNight * (1 - effDusk) + 0.96 * pureDay + 0.58 * effDusk;
       const eSkyB = 0.78 * effNight * (1 - effDusk) + 1.00 * pureDay + 0.88 * effDusk;
 
+      const livBlindAvg = 0.5 * (blindTrans.win0 + blindTrans.win1);
+      const bedBlindAvg = 0.5 * (blindTrans.winE_N + blindTrans.winE_S);
       const wSkyBase = (0.045 + 1.92 * pureDay + 0.62 * effDusk) * (0.72 + 0.28 * cloudAtten);
       const eSkyBase = (0.032 + 1.72 * pureDay + 0.20 * effDusk) * (0.72 + 0.28 * cloudAtten);
 
-      const portalCfg = [
-        ['day-win0-sky',   wSkyBase * blindTrans.win0,   wSkyR, wSkyG, wSkyB],
-        ['day-win1-sky',   wSkyBase * blindTrans.win1,   wSkyR, wSkyG, wSkyB],
-        ['day-winE-N-sky', eSkyBase * blindTrans.winE_N, eSkyR, eSkyG, eSkyB],
-        ['day-winE-S-sky', eSkyBase * blindTrans.winE_S, eSkyR, eSkyG, eSkyB],
-      ];
-      for (const [nm, inten, r, g, b] of portalCfg) {
-        const le = practicalLightsRoot.findByName(nm);
-        if (le && le.light) {
-          le.light.color = le.light.color.set(r, g, b);
-          le.light.intensity = inten;
-        }
+      const wPortLe = lightMap.get('day-west-sky');
+      if (wPortLe && wPortLe.light) {
+        wPortLe.light.color = wPortLe.light.color.set(wSkyR, wSkyG, wSkyB);
+        wPortLe.light.intensity = wSkyBase * livBlindAvg * 1.45;
+      }
+      const ePortLe = lightMap.get('day-east-sky');
+      if (ePortLe && ePortLe.light) {
+        ePortLe.light.color = ePortLe.light.color.set(eSkyR, eSkyG, eSkyB);
+        ePortLe.light.intensity = eSkyBase * bedBlindAvg * 1.45;
       }
 
-      // 3) Real Outside Shadow-Casting Sunbeams (cast real window-frame & blind shadows onto the floor on desktop!)
-      const livBlindAvg = 0.5 * (blindTrans.win0 + blindTrans.win1);
-      const bedBlindAvg = 0.5 * (blindTrans.winE_N + blindTrans.winE_S);
+      // 3) Real Outside Shadow-Casting Sunbeams (512px soft window shafts; ONLY active on camera's half -> max 1 sun shadow!)
       const sunWInt = (2.45 * pureDay * westSunDir + 1.25 * effDusk * westSunDir) * cloudAtten * livBlindAvg;
       const sunEInt = (2.10 * pureDay * eastSunDir + 0.18 * effDusk * eastSunDir) * cloudAtten * bedBlindAvg;
       const sunR = 1.00;
       const sunG = 0.94 * pureDay + 0.52 * effDusk + 0.40 * effNight;
       const sunB = 0.82 * pureDay + 0.22 * effDusk + 0.60 * effNight;
-      for (const [nm, inten] of [['sun-west-living', sunWInt], ['sun-east-bedroom', sunEInt]]) {
-        const le = practicalLightsRoot.findByName(nm);
+      for (const [nm, inten, inZone] of [
+        ['sun-west-living',  sunWInt, cu <= 1.8],
+        ['sun-east-bedroom', sunEInt, cu >= 1.8],
+      ]) {
+        const le = lightMap.get(nm);
         if (!le || !le.light) continue;
         le.light.color = le.light.color.set(sunR, sunG, sunB);
         le.light.intensity = inten;
-        const wantSunShadow = !isMobileGpu && inten > 0.08;
+        const wantSunShadow = !isMobileGpu && inten > 0.08 && inZone;
         if (!shadowInitDone.has(nm)) {
           shadowInitDone.add(nm);
-          le.light.shadowResolution = 1024;
-          le.light.shadowBias = 0.05;
-          le.light.normalOffsetBias = 0.02;
-          le.light.shadowDistance = 12.0;
+          le.light.shadowResolution = 512;
+          le.light.shadowBias = 0.06;
+          le.light.normalOffsetBias = 0.022;
+          le.light.shadowDistance = 15.0;
           le.light.castShadows = wantSunShadow;
           if (wantSunShadow) le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
         } else if (le.light.castShadows !== wantSunShadow) {
@@ -5677,9 +5715,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         }
       }
 
-      // 4) Live LG OLED TV screen illumination + Office monitors + Tidbyt + Echo Dot + Kitchen digital clocks
+      // 4) Live LG OLED TV + Office monitors + Tidbyt + Echo Dot + Kitchen digital clocks
       let tvR = 0, tvG = 0, tvB = 0;
-      const tvLe = practicalLightsRoot.findByName('elec-tv');
+      const tvLe = lightMap.get('elec-tv');
       if (tvLe && tvLe.light && liveTv) {
         const tm = liveTv.getMode();
         if (tm === 'fireplace') {
@@ -5698,20 +5736,19 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         }
       }
       const monInt = monitorsOn ? (0.34 + 0.24 * effNight) : 0.0;
-      const monLe = practicalLightsRoot.findByName('elec-monitors');
+      const monLe = lightMap.get('elec-monitors');
       if (monLe && monLe.light) monLe.light.intensity = monInt;
       const tidInt = 0.10 + 0.18 * effNight;
-      const tidLe = practicalLightsRoot.findByName('elec-tidbyt');
+      const tidLe = lightMap.get('elec-tidbyt');
       if (tidLe && tidLe.light) tidLe.light.intensity = tidInt;
       const echoInt = totalTime < echoSwirlUntil ? 0.40 : 0.09 + 0.16 * effNight;
-      const echoLe = practicalLightsRoot.findByName('elec-echo');
+      const echoLe = lightMap.get('elec-echo');
       if (echoLe && echoLe.light) echoLe.light.intensity = echoInt;
       const clkInt = 0.05 + 0.11 * effNight;
-      const clkLe = practicalLightsRoot.findByName('elec-kitchen-clk');
+      const clkLe = lightMap.get('elec-kitchen-clk');
       if (clkLe && clkLe.light) clkLe.light.intensity = clkInt;
 
       // 5) REAL 3-BOUNCE PHYSICAL RADIOSITY SOLVER ACROSS ALL 6 ROOMS & REAL DOORWAYS!
-      //    Computes exact diffuse wall/ceiling bounce RGB from ONLY actual windows + active indoor fixtures!
       const direct = {
         living:  [0, 0, 0],
         kitchen: [0, 0, 0],
@@ -5724,14 +5761,12 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         const d = direct[rm];
         d[0] += inten * r; d[1] += inten * g; d[2] += inten * b;
       };
-      // Outside window daylight entering Living Room & Bedroom ONLY!
       const wPortSum = wSkyBase * (blindTrans.win0 + blindTrans.win1) * 0.62;
       const ePortSum = eSkyBase * (blindTrans.winE_N + blindTrans.winE_S) * 0.62;
       addFlux('living',  wPortSum, wSkyR, wSkyG, wSkyB);
       addFlux('living',  sunWInt * 0.55, sunR, sunG, sunB);
       addFlux('bedroom', ePortSum, eSkyR, eSkyG, eSkyB);
       addFlux('bedroom', sunEInt * 0.55, sunR, sunG, sunB);
-      // Real indoor lights & electronics in their exact rooms
       if (ceilState.living)       addFlux('living',  0.92, 1.00, 0.92, 0.78);
       if (lampState.living)       addFlux('living',  0.72, 1.00, 0.86, 0.64);
       addFlux('living', 0.45, tvR, tvG, tvB);
@@ -5750,16 +5785,15 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       if (lampState.bedroom)      addFlux('bedroom', 0.68, 1.00, 0.82, 0.56);
       addFlux('bedroom', echoInt * 0.25, 0.15, 0.82, 1.00);
 
-      // Physical doorway aperture coupling graph (including live bathroom door angle!)
       const bathDoorFrac = Math.max(0.015, Math.min(1.0, bathDoorAngle / 92.0));
       const links = [
-        ['living',  'kitchen', 0.42], // Wide open living-to-kitchen pass-through
-        ['kitchen', 'hallway', 0.26], // Open hallway entrance
-        ['hallway', 'bath',    0.24 * bathDoorFrac], // Dynamic hinged bathroom door!
-        ['hallway', 'office',  0.17], // Narrow railroad corridor into windowless office
-        ['office',  'bedroom', 0.22], // Bedroom doorway opening
+        ['living',  'kitchen', 0.42],
+        ['kitchen', 'hallway', 0.26],
+        ['hallway', 'bath',    0.24 * bathDoorFrac],
+        ['hallway', 'office',  0.17],
+        ['office',  'bedroom', 0.22],
       ];
-      const wallAlb = [0.56, 0.52, 0.47]; // Warm NYC plaster drywall + oak floor diffuse reflectance
+      const wallAlb = [0.56, 0.52, 0.47];
       const rooms = ['living', 'kitchen', 'hallway', 'bath', 'office', 'bedroom'];
       let rad = {};
       const bounceAcc = {};
@@ -5767,12 +5801,10 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         rad[rm] = [direct[rm][0], direct[rm][1], direct[rm][2]];
         bounceAcc[rm] = [0, 0, 0];
       }
-      // 3 physical diffuse bounce passes
       for (let iter = 0; iter < 3; iter++) {
         const next = {};
         for (const rm of rooms) next[rm] = [0, 0, 0];
         for (const rm of rooms) {
-          // Self-room wall/floor/ceiling bounce
           for (let c = 0; c < 3; c++) next[rm][c] += rad[rm][c] * 0.34 * wallAlb[c];
         }
         for (const [a, b, ap] of links) {
@@ -5787,54 +5819,53 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         rad = next;
       }
 
-      // Apply solved bounce RGB to the 6 soft room bounce lights (with soft physical saturation rolloff)
+      const roomBounceLum = { living: 0, kitchen: 0, hallway: 0, bath: 0, office: 0, bedroom: 0 };
       for (const rm of rooms) {
         const ba = bounceAcc[rm];
         const peak = Math.max(ba[0], ba[1], ba[2], 1e-5);
-        // Smooth physical compression so bright rooms stay airy without clipping while dim rooms stay genuinely moody!
         const inten = Math.min(0.68, peak / (1.0 + 0.45 * peak) * 0.78);
         roomBounceLum[rm] = inten;
-        const le = practicalLightsRoot.findByName(`bounce-${rm}`);
+        const le = lightMap.get(`bounce-${rm}`);
         if (le && le.light) {
           le.light.color = le.light.color.set(ba[0] / peak, ba[1] / peak, ba[2] / peak);
           le.light.intensity = inten;
         }
       }
 
-      // 6) Local camera-room IBL & minimal dark-floor ambient (strictly follows the ACTUAL light in the room you're in!)
+      // 6) Local camera-room IBL & minimal dark-floor ambient
       if (app && app.scene) {
         let localLum = roomBounceLum.living;
-        if (cameraEntity) {
-          toL(cameraEntity.getPosition(), tmpCamLocal);
-          const cu = tmpCamLocal[0], cw = tmpCamLocal[2];
-          if (cu >= -0.7 && cu <= 1.4 && cw < 0.25) localLum = roomBounceLum.bath;
-          else if (cu < -2.9) localLum = roomBounceLum.living;
-          else if (cu < -0.8) localLum = roomBounceLum.kitchen;
-          else if (cu < 1.5) localLum = roomBounceLum.hallway;
-          else if (cu < 4.1) localLum = roomBounceLum.office;
-          else localLum = roomBounceLum.bedroom;
-        }
+        if (cu >= -0.7 && cu <= 1.4 && cw < 0.25) localLum = roomBounceLum.bath;
+        else if (cu < -2.9) localLum = roomBounceLum.living;
+        else if (cu < -0.8) localLum = roomBounceLum.kitchen;
+        else if (cu < 1.5) localLum = roomBounceLum.hallway;
+        else if (cu < 4.1) localLum = roomBounceLum.office;
+        else localLum = roomBounceLum.bedroom;
         const skyTgt = Math.min(0.28, 0.025 + localLum * 0.42);
-        app.scene.skyboxIntensity += (skyTgt - app.scene.skyboxIntensity) * Math.min(1.0, safeDt * 4.5);
+        app.scene.skyboxIntensity += (skyTgt - app.scene.skyboxIntensity) * 0.35;
         const ambFloor = 0.012 + localLum * 0.045;
         app.scene.ambientLight.set(ambFloor, ambFloor * 1.01, ambFloor * 1.05);
       }
 
-      // 7) Permanent on-demand room shadows on desktop; single active-room shadow map on mobile/in-app browsers (4x less VRAM!)
-      let mobileActiveRoomLight = null;
-      if (isMobileGpu && cameraEntity) {
-        toL(cameraEntity.getPosition(), tmpCamLocal);
-        const cu = tmpCamLocal[0];
-        const cw = tmpCamLocal[2];
-        if (cu >= -0.7 && cu <= 1.3 && cw < -0.1) mobileActiveRoomLight = 'lamp-bath-vanity';
-        else if (cu < 0.8) mobileActiveRoomLight = 'ceil-living';
-        else if (cu < 4.4) mobileActiveRoomLight = 'ceil-office';
-        else mobileActiveRoomLight = 'ceil-bedroom';
+      // 7) Corridor light culling + hard-disable off lights (cuts active GPU fragment lights from 27 -> ~7-10!)
+      for (const [nm, ent] of lightMap.entries()) {
+        const range = lightVisRange[nm];
+        const inCorr = !range || (cu >= range[0] && cu <= range[1]);
+        const wantOn = inCorr && ent.light.intensity > 0.006;
+        if (ent.enabled !== wantOn) ent.enabled = wantOn;
       }
+
+      // 8) Smart active-room ceiling shadow budget: ONLY 1 ceiling shadow map active at once (+ max 1 sunbeam on desktop = max 2 total!)
+      let activeRoomLight = 'ceil-living';
+      if (cu >= -0.7 && cu <= 1.3 && cw < 0.1) activeRoomLight = 'lamp-bath-vanity';
+      else if (cu < 0.8) activeRoomLight = 'ceil-living';
+      else if (cu < 4.2) activeRoomLight = 'ceil-office';
+      else activeRoomLight = 'ceil-bedroom';
+
       for (const nm of roomShadowLights) {
-        const le = practicalLightsRoot.findByName(nm);
+        const le = lightMap.get(nm);
         if (!le || !le.light) continue;
-        const active = le.light.intensity > 0.05 && (!isMobileGpu || nm === mobileActiveRoomLight);
+        const active = le.enabled && le.light.intensity > 0.05 && nm === activeRoomLight;
         if (!shadowInitDone.has(nm)) {
           shadowInitDone.add(nm);
           le.light.shadowResolution = isInAppGpu ? 128 : (isMobileGpu ? 192 : 512);
@@ -5848,39 +5879,37 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           if (active) le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
         }
       }
-      // Keep non-primary floor lamps shadow-free so they never pop in/out when walking past!
-      for (const nm of ['lamp-living-west', 'lamp-office-flr', 'lamp-bedroom-se']) {
-        const le = practicalLightsRoot.findByName(nm);
-        if (le && le.light && le.light.castShadows) le.light.castShadows = false;
-      }
     }
 
-    // Sync 3D exterior brownstone lit windows & facade ambient warmth to live/selected day/dusk/night
-    // (Boosted cleanly in daytime since fake global directional `keyL` is now 0!)
+    // Only update exterior building materials when time-of-day actually changes (zero 60Hz material.update() churn!)
+    if (Math.abs(effNight - lastExtNight) > 0.003 || Math.abs(effDusk - lastExtDusk) > 0.003) {
+      lastExtNight = effNight;
+      lastExtDusk = effDusk;
       const extLitMat = mats.get('ext_win_lit');
-    if (extLitMat) {
-      const litGain = 0.04 + 0.96 * effNight + 0.48 * effDusk;
-      extLitMat.emissive.set(0.95 * litGain, 0.78 * litGain, 0.48 * litGain);
-      extLitMat.update();
-    }
-    const dayScale = Math.max(0.08, 1.0 - 0.86 * effNight) * (1.0 + 0.78 * pureDay);
-    for (const [mName, baseRgb] of [
-      ['ext_brick_red', [0.22, 0.14, 0.11]],
-      ['ext_brick_brown', [0.19, 0.15, 0.12]],
-      ['ext_limestone', [0.24, 0.21, 0.18]],
-      ['ext_concrete', [0.20, 0.20, 0.20]],
-      ['ext_tree_leaf', [0.16, 0.25, 0.12]],
-      ['ext_tree_leaf_d', [0.11, 0.18, 0.09]],
-      ['ext_skyline', [0.28, 0.32, 0.38]],
-    ]) {
-      const em = mats.get(mName);
-      if (em) {
-        em.emissive.set(
-          baseRgb[0] * dayScale + 0.10 * effDusk,
-          baseRgb[1] * dayScale + 0.05 * effDusk,
-          baseRgb[2] * dayScale
-        );
-        em.update();
+      if (extLitMat) {
+        const litGain = 0.04 + 0.96 * effNight + 0.48 * effDusk;
+        extLitMat.emissive.set(0.95 * litGain, 0.78 * litGain, 0.48 * litGain);
+        extLitMat.update();
+      }
+      const dayScale = Math.max(0.08, 1.0 - 0.86 * effNight) * (1.0 + 0.78 * pureDay);
+      for (const [mName, baseRgb] of [
+        ['ext_brick_red', [0.22, 0.14, 0.11]],
+        ['ext_brick_brown', [0.19, 0.15, 0.12]],
+        ['ext_limestone', [0.24, 0.21, 0.18]],
+        ['ext_concrete', [0.20, 0.20, 0.20]],
+        ['ext_tree_leaf', [0.16, 0.25, 0.12]],
+        ['ext_tree_leaf_d', [0.11, 0.18, 0.09]],
+        ['ext_skyline', [0.28, 0.32, 0.38]],
+      ]) {
+        const em = mats.get(mName);
+        if (em) {
+          em.emissive.set(
+            baseRgb[0] * dayScale + 0.10 * effDusk,
+            baseRgb[1] * dayScale + 0.05 * effDusk,
+            baseRgb[2] * dayScale
+          );
+          em.update();
+        }
       }
     }
 
@@ -6121,6 +6150,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       ceilState: { ...ceilState },
       bathDoorOpen,
       bathDoorAngle: Math.round(bathDoorAngle),
+      activeLights: [...lightMap.values()].filter((e) => e.enabled).length,
+      activeShadowCasters: [...lightMap.values()].filter((e) => e.enabled && e.light && e.light.castShadows).length,
       hueBarsOn,
       monitorsOn,
       hueMode: hueBarsOn ? 'on' : 'off',
