@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live40';
+import { createLiveWorld } from './live_world.js?v=live41';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -1086,7 +1086,13 @@ function updateLiveClocks() {
     if (perfNow - st.lastFetchMs >= 30_000) {
       fetchTidbytLiveFrame();
     }
-    if (st.hasFg && perfNow - st.lastRenderMs >= 100) {
+    let tidbytNear = true;
+    if (st.bound && collisionGrid && collisionGrid.R_w2l) {
+      const lp = mulMat3Vec(collisionGrid.R_w2l, state.pos.x, state.pos.y, state.pos.z);
+      tidbytNear = lp[0] < 1.2;
+    }
+    const tidbytMinMs = isMobileViewport() ? 220 : 100;
+    if (st.hasFg && tidbytNear && perfNow - st.lastRenderMs >= tidbytMinMs) {
       st.lastRenderMs = perfNow;
       renderTidbytFrame(wallNow);
     }
@@ -1114,10 +1120,10 @@ function ensurePracticalRoomLights() {
       ['ceil-living',       -4.75, 2.28,  0.20, 1.00, 0.92, 0.78, 0.92, 5.2],
       ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.92, 0.78, 0.74, 3.6],
       ['ceil-kitchen',      -2.05, 2.58, -0.15, 1.00, 0.94, 0.84, 0.00, 4.2], // Off by default
-      ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.78, 2.6],
-      ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.58, 3.0],
-      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.85, 0.62, 0.64, 2.6],
-      ['ceil-office',        2.76, 2.28, -0.10, 1.00, 0.92, 0.78, 0.88, 3.4],
+      ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.78, 2.0],
+      ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.58, 2.2],
+      ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.85, 0.62, 0.64, 2.2],
+      ['ceil-office',        2.76, 2.28, -0.10, 1.00, 0.92, 0.78, 0.88, 3.1],
       ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.46, 1.5],
       ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.92, 0.80, 0.00, 3.0], // Controlled with bedroom ceiling
       ['ceil-bedroom',       6.20, 2.28,  0.25, 1.00, 0.91, 0.76, 0.88, 4.5],
@@ -1131,10 +1137,10 @@ function ensurePracticalRoomLights() {
       ['elec-kitchen-clk',  -1.95, 1.32, -0.78, 0.38, 0.86, 1.00, 0.08, 1.4],
       // 4) Real Multi-Bounce Diffuse Wall/Ceiling Radiosity Nodes (tight per-room footprint -> zero over-overlap!)
       ['bounce-living',     -4.65, 1.48,  0.15, 0.96, 0.95, 0.92, 0.0, 4.6],
-      ['bounce-kitchen',    -2.15, 1.45, -0.15, 0.96, 0.95, 0.92, 0.0, 3.0],
-      ['bounce-hallway',    -0.05, 1.45,  0.76, 0.96, 0.95, 0.92, 0.0, 2.4],
-      ['bounce-bath',        0.35, 1.42, -0.55, 0.96, 0.95, 0.92, 0.0, 1.9],
-      ['bounce-office',      2.76, 1.46, -0.05, 0.96, 0.95, 0.92, 0.0, 3.0],
+      ['bounce-kitchen',    -2.15, 1.45, -0.15, 0.96, 0.95, 0.92, 0.0, 2.8],
+      ['bounce-hallway',    -0.05, 1.45,  0.76, 0.96, 0.95, 0.92, 0.0, 1.9],
+      ['bounce-bath',        0.35, 1.42, -0.55, 0.96, 0.95, 0.92, 0.0, 1.7],
+      ['bounce-office',      2.76, 1.46, -0.05, 0.96, 0.95, 0.92, 0.0, 2.6],
       ['bounce-bedroom',     6.10, 1.48,  0.25, 0.96, 0.95, 0.92, 0.0, 4.0],
     ];
     for (const [name, u, y, w, r, g, b, intensity, range] of specs) {
@@ -1251,7 +1257,7 @@ async function setViewMode(mode) {
     const rawHybridUrl = useMobileAsset
       ? './assets/apartment_mobile.glb'
       : ((sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_desktop.glb');
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live40` : `${rawHybridUrl}?v=live40`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live41` : `${rawHybridUrl}?v=live41`;
     setLoading(true, 'loading apartment…', 22);
     try {
       await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity, null, (received, total) => {
@@ -1279,8 +1285,17 @@ async function setViewMode(mode) {
       });
       if (lastPresence) liveWorld.setPresence(lastPresence);
       simRootEntity.enabled = true;
-      // Wait 2 animation frames so the very first visible frame is already rendered (zero black flash!)
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      // 1-frame hidden shader/pipeline warmup behind loading screen: temporarily disable frustum culling
+      // so EVERY room's materials & 1 mirror RT pre-compile before user moves (eliminates first-turn hitches!)
+      setLoading(true, 'warming shaders…', 95);
+      if (cameraEntity && cameraEntity.camera) {
+        cameraEntity.camera.frustumCulling = false;
+      }
+      await new Promise((r) => requestAnimationFrame(r));
+      if (cameraEntity && cameraEntity.camera) {
+        cameraEntity.camera.frustumCulling = true;
+      }
+      await new Promise((r) => requestAnimationFrame(r));
       setLoading(false, 'ready', 100);
     } catch (e) {
       console.error(e);
@@ -1938,14 +1953,16 @@ async function init() {
   rendererLabel = graphicsDevice.isWebGPU ? 'webgpu' : 'webgl2';
 
   app = new pc.Application(els.canvas, { graphicsDevice });
-  // Tune PlayCanvas Clustered Lighting for zero-pop GPU spatial light culling & lean 2048px/1024px shadow atlas!
+  // Tune PlayCanvas Clustered Lighting for zero-pop GPU spatial light culling & lean shadow atlas (desktop + mobile!)
+  // Apartment spans ~15m along World X and ~3m along World Z, so fine X subdivision isolates rooms cleanly!
   if (app.scene && app.scene.lighting) {
     const l = app.scene.lighting;
-    l.cells = new pc.Vec3(12, 4, 12);
-    l.maxLightsPerCell = 16;
+    l.cells = mobile ? new pc.Vec3(16, 3, 6) : new pc.Vec3(20, 4, 8);
+    l.maxLightsPerCell = isInAppBrowser ? 6 : (mobile ? 7 : 10);
     l.shadowsEnabled = true;
     l.shadowAtlasResolution = mobile ? 1024 : 2048;
-    if (typeof pc.SHADOW_PCF3 !== 'undefined') l.shadowType = pc.SHADOW_PCF3;
+    // Hardware bilinear PCF1 = 9x fewer shadow texture fetches/pixel than PCF3 with crisp soft shadows!
+    if (typeof pc.SHADOW_PCF1 !== 'undefined') l.shadowType = pc.SHADOW_PCF1;
     l.cookiesEnabled = false;
     l.areaLightsEnabled = false;
   }

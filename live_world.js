@@ -929,16 +929,20 @@ function createBrooklynWindowRenderer(device, winMats) {
   }
 
   let lastMs = 0;
+  let lastEmScale = -1;
   return {
-    update: (wx, tSec, perfNow) => {
-      if (perfNow - lastMs < 130) return;
+    update: (wx, tSec, perfNow, isMob = false) => {
+      if (perfNow - lastMs < (isMob ? 420 : 210)) return;
       lastMs = perfNow;
       draw(wx, tSec);
       tex.upload();
       const emScale = 0.92 - 0.25 * (wx.night || 0);
-      for (const m of winMats) {
-        m.emissive.set(emScale, emScale, emScale + 0.02);
-        m.update();
+      if (Math.abs(emScale - lastEmScale) > 0.005) {
+        lastEmScale = emScale;
+        for (const m of winMats) {
+          m.emissive.set(emScale, emScale, emScale + 0.02);
+          m.update();
+        }
       }
     },
   };
@@ -1392,8 +1396,8 @@ function createLiveTvController(device, tvMat) {
     getMode: () => MODES[modeIdx],
     getSpotifyTracks: () => getAllSpotifyAlbums(),
     getArtImage: (item) => getArtForItem(item),
-    update: (tSec, perfNow, presence) => {
-      const interval = MODES[modeIdx] === 'fireplace' ? 42 : 95;
+    update: (tSec, perfNow, presence, isMob = false) => {
+      const interval = MODES[modeIdx] === 'fireplace' ? (isMob ? 75 : 46) : (isMob ? 180 : 110);
       if (perfNow - lastMs < interval) return;
       lastMs = perfNow;
       draw(tSec, presence);
@@ -1852,21 +1856,22 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
       window.innerWidth <= 768
     )
   );
-  const mFullW = isInApp ? 256 : (isMobile ? 384 : 1536);
-  const mFullH = isInApp ? 512 : (isMobile ? 768 : 3072);
-  const mBath = isInApp ? 256 : (isMobile ? 384 : 1536);
-  const mKnifeW = isInApp ? 192 : (isMobile ? 256 : 768);
+  // Crisp native-density mirror RTs with 1x MSAA (matches main canvas -> ZERO first-mirror WebGPU pipeline recompile hitch & 36x less fillrate!)
+  const mFullW = isInApp ? 224 : (isMobile ? 320 : 512);
+  const mFullH = isInApp ? 448 : (isMobile ? 640 : 1024);
+  const mBath = isInApp ? 224 : (isMobile ? 320 : 512);
+  const mKnifeW = isInApp ? 160 : (isMobile ? 224 : 320);
   const specs = [
-    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: mFullW, resH: mFullH },
-    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: mBath, resH: mBath },
-    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: mFullW, resH: mFullH },
-    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: mKnifeW, resH: mFullH },
+    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: mFullW, resH: mFullH, farClip: 6.5 },
+    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: mBath, resH: mBath, farClip: 3.5 },
+    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: mFullW, resH: mFullH, farClip: 9.0 },
+    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: mKnifeW, resH: mFullH, farClip: 6.5 },
   ];
 
   const worldLayer = app.scene.layers.getLayerByName('World');
   const mirrorLayers = worldLayer ? [worldLayer.id, droneLayerId] : [droneLayerId];
   const rtFlipV = !device.isWebGPU;
-  const msaaSamples = isMobile ? 1 : Math.min(4, device.maxSamples || 4);
+  const msaaSamples = 1;
 
   const mirrors = [];
   for (const sp of specs) {
@@ -1881,22 +1886,22 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
       mipmaps: false,
       minFilter: pc.FILTER_LINEAR,
       magFilter: pc.FILTER_LINEAR,
-      anisotropy: Math.min(8, device.maxAnisotropy || 4),
+      anisotropy: isMobile ? 1 : 2,
       addressU: pc.ADDRESS_CLAMP_TO_EDGE,
       addressV: pc.ADDRESS_CLAMP_TO_EDGE,
     });
     const rt = new pc.RenderTarget({ colorBuffer: colorBuf, depth: true, flipY: false, samples: msaaSamples });
 
     const camEnt = new pc.Entity(`cam-${sp.name}`);
-    const frustumState = { l: -0.5, r: 0.5, b: -0.5, t: 0.5, near: 0.1, far: 24.0 };
+    const frustumState = { l: -0.5, r: 0.5, b: -0.5, t: 0.5, near: 0.1, far: sp.farClip };
     camEnt.addComponent('camera', {
       clearColor: new pc.Color(0.38, 0.27, 0.18, 1),
       clearColorBuffer: true,
       clearDepthBuffer: true,
       nearClip: 0.02,
-      farClip: 24.0,
+      farClip: sp.farClip,
       priority: -1,
-      frustumCulling: false,
+      frustumCulling: true,
       renderTarget: rt,
       layers: mirrorLayers,
     });
@@ -1931,12 +1936,12 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
     const camQuat = new pc.Quat().setFromMat4(rotMat);
 
     mirrors.push({
-      name: sp.name, mat, mi: miByName.get(sp.name), rt, camEnt, frustumState,
+      name: sp.name, mat, mi: miByName.get(sp.name), rt, camEnt, frustumState, farClip: sp.farClip,
       centerW, normalW, camX, camY, camQuat, w: sp.w, h: sp.h, initialized: false, lastRenderMs: 0,
     });
   }
 
-  return { mirrors, enabled: true, activeMirrorName: null };
+  return { mirrors, enabled: true, activeMirrorName: null, warmedUp: false };
 }
 
 // =============================================================================
@@ -3483,9 +3488,19 @@ function createSoftBedSystem(rootEntity, collisionGrid) {
   };
   walk(rootEntity);
 
+  let settled = false;
+  let prevSig = '';
   function update(dt, weights) {
     if (surfaces.length === 0) return;
+    let sig = `${weights.length}`;
+    for (let wi = 0; wi < weights.length; wi++) {
+      const wt = weights[wi];
+      sig += `|${Math.round(wt.u * 200)},${Math.round(wt.w * 200)},${Math.round(wt.depth * 1000)}`;
+    }
+    if (settled && sig === prevSig) return;
+    prevSig = sig;
     const alpha = Math.min(1, dt * 8.5);
+    let anyMoving = false;
     for (const s of surfaces) {
       let maxDelta = 0;
       const vCount = s.vCount;
@@ -3516,6 +3531,7 @@ function createSoftBedSystem(rootEntity, collisionGrid) {
         s.curPos[vi * 3 + 1] = s.restPos[vi * 3 + 1] + next;
       }
       if (maxDelta > 0.00018) {
+        anyMoving = true;
         s.mesh.setPositions(s.curPos);
         if (s.indices && typeof pc.calculateNormals === 'function') {
           s.mesh.setNormals(pc.calculateNormals(s.curPos, s.indices));
@@ -3523,6 +3539,7 @@ function createSoftBedSystem(rootEntity, collisionGrid) {
         s.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
       }
     }
+    settled = !anyMoving;
   }
 
   return { update, count: () => surfaces.length };
@@ -5467,7 +5484,10 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     m.frustumState.b = (cy - m.h * 0.5) * scale;
     m.frustumState.t = (cy + m.h * 0.5) * scale;
     m.frustumState.near = near;
-    m.frustumState.far = 22.0;
+    m.frustumState.far = m.farClip || 8.0;
+    // Update official nearClip/farClip setters so PlayCanvas rebuilds projectionMatrix & oblique frustum culling planes!
+    m.camEnt.camera.nearClip = near;
+    m.camEnt.camera.farClip = m.frustumState.far;
   }
 
   function update(dt, state, simEnabled) {
@@ -5484,8 +5504,17 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     const perfNow = performance.now();
     const wx = bensonSite.getWeather();
 
-    // A) Live animated bensonperry.com on left curved 34" ultrawide
-    if (siteState && perfNow - siteState.lastDrawMs >= (isMobileGpu ? 250 : 100)) {
+    // Local camera position cached ONCE per frame for smart room-proximity CPU/upload culling (zero visual difference!)
+    const camPosFrame = cameraEntity ? cameraEntity.getPosition() : null;
+    let camU = -3.0, camW = 0.0;
+    if (camPosFrame) {
+      toL(camPosFrame, tmpCamLocal);
+      camU = tmpCamLocal[0];
+      camW = tmpCamLocal[2];
+    }
+
+    // A) Live animated bensonperry.com on left curved 34" ultrawide (only upload when monitors are ON & camera is near office!)
+    if (siteState && monitorsOn && (siteState.frames < 2 || (camU > 0.5 && camU < 4.9)) && perfNow - siteState.lastDrawMs >= (isMobileGpu ? 500 : 240)) {
       siteState.lastDrawMs = perfNow;
       bensonSite.drawFullMonitor();
       siteState.tex.upload();
@@ -5501,12 +5530,12 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           ? { ...wx, night: 1.0, dusk: 0.0 }
           : wx;
     if (winWeather) {
-      winWeather.update(effWx, totalTime, perfNow);
+      winWeather.update(effWx, totalTime, perfNow, isMobileGpu);
     }
 
-    // C) Live interactive LG OLED TV (Spotify / League / Fireplace / Off)
-    if (liveTv) {
-      liveTv.update(totalTime, perfNow, presence);
+    // C) Live interactive LG OLED TV (only upload when camera is in Living / Kitchen — skips 2.3MB upload in Hallway/Office/Bedroom!)
+    if (liveTv && camU < -0.5) {
+      liveTv.update(totalTime, perfNow, presence, isMobileGpu);
     }
 
     // D) Live 3D Bedroom Sun Clock hands
@@ -5585,10 +5614,11 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           }
         }
       }
+      const nearEntryCoats = camU < -0.3 && camW > -0.5;
       for (const ct of danglingCoats) {
         if (ct.clothMeshes && ct.clothMeshes.length > 0) {
-          // Real-time soft-body cloth bend on the 3D garment vertices (collar pinned to peg, lower torso & sleeves flex & ripple!)
-          if (perfNow - ct.lastClothMs >= (isMobileGpu ? 75 : 33)) {
+          // Real-time soft-body cloth bend on the 3D garment vertices (skipped when camera is in Office/Bedroom -> saves 15k vert uploads!)
+          if (nearEntryCoats && perfNow - ct.lastClothMs >= (isMobileGpu ? 95 : 42)) {
             ct.lastClothMs = perfNow;
             const bendU = (ct.az * Math.PI) / 180.0;
             const bendW = (ct.ax * Math.PI) / 180.0;
@@ -6023,122 +6053,131 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     sidewalkWalkers.update(safeDt, totalTime, effNight, effDusk);
     windowVideos.update(effNight, effDusk, perfNow);
 
-    // K) Tiny flying flapping mini-Benson avatar (visible in all real planar mirrors!)
-    drone.root.enabled = true;
+    // L) Real planar mirrors — select AT MOST 1 visible mirror to render per frame (round-robin when 2 visible!),
+    //    using tight frustum check (`lookDot > 0.12`) & 1x MSAA (zero first-mirror pipeline recompile hitch!)
     const forward = cameraEntity.forward;
     const right = cameraEntity.right;
-    const fwdSpeed = state.vel.dot(forward);
-    const sideSpeed = state.vel.dot(right);
-    const climbSpeed = Math.max(0, state.vel.y || 0);
-    const horizSpeed = Math.hypot(fwdSpeed, sideSpeed);
-    const effort = Math.min(1.0, horizSpeed * 0.42 + climbSpeed * 0.85);
-
-    // Smooth bird/plane wingbeat: relaxed ~2.3 Hz hover flap -> energetic ~4.2 Hz cruise/climb flap
-    const flapRadPerSec = 14.4 + effort * 11.8;
-    flapPhase = (flapPhase + flapRadPerSec * safeDt) % (Math.PI * 2);
-
-    // Subtle lift bob peaking right after each downstroke
-    const bobY = Math.sin(flapPhase - 1.15) * (0.0085 + effort * 0.005);
-    drone.root.setPosition(camPos.x, camPos.y + bobY, camPos.z);
-
-    // Natural pitch/bank into turns like a tiny human airplane
-    const pitchTilt = Math.max(-20, Math.min(20, -fwdSpeed * 5.2 + state.pitch * 0.35 + Math.cos(flapPhase) * 2.2));
-    const rollTilt = Math.max(-24, Math.min(24, -sideSpeed * 7.5 + state.roll * 2.2));
-    drone.root.setEulerAngles(0, state.yaw, 0);
-    drone.bodyRoot.setLocalEulerAngles(pitchTilt, 0, rollTilt);
-
-    // Smooth C1 continuous shoulder skinning on the unbroken jacket mesh (ZERO cuts, ZERO spikes, ZERO gaps!)
-    const wave = Math.sin(flapPhase) + 0.16 * Math.sin(2.0 * flapPhase);
-    const ampDeg = 27.0 + effort * 12.0;
-    const flapDeg = drone.forcedFlapDeg !== null ? drone.forcedFlapDeg : (wave * ampDeg + 4.0);
-    const sweepDeg = drone.forcedFlapDeg !== null ? 0.0 : (Math.cos(flapPhase) * (4.5 + effort * 3.0));
-    if (drone.skinBody && (drone.forcedFlapDeg !== null || perfNow - drone.skinBody.lastSkinMs >= (isMobileGpu ? 33 : 16))) {
-      const sb = drone.skinBody;
-      sb.lastSkinMs = perfNow;
-      const flapRad = (flapDeg * Math.PI) / 180.0;
-      const sweepRad = (sweepDeg * Math.PI) / 180.0;
-      const rp = sb.restPos;
-      const cp = sb.curPos;
-      const idx = sb.idx;
-      const side = sb.side;
-      const wArr = sb.w;
-      const px = sb.px;
-      const py = sb.py;
-      const pz = sb.pz;
-      for (let k = 0; k < idx.length; k++) {
-        const vi = idx[k] * 3;
-        const s = side[k];
-        const w = wArr[k];
-        const pivX = s * px;
-        const dx = rp[vi] - pivX;
-        const dy = rp[vi + 1] - py;
-        const dz = rp[vi + 2] - pz;
-        // 1) Smooth Z-axis wing flap (+flapRad lifts wings UP, -flapRad drives wings DOWN)
-        const az = s * w * flapRad;
-        const cz = Math.cos(az);
-        const sz = Math.sin(az);
-        const rx = dx * cz - dy * sz;
-        const ry = dx * sz + dy * cz;
-        // 2) Subtle Y-axis forward/back sweep
-        const ay = s * w * sweepRad;
-        const cy = Math.cos(ay);
-        const sy = Math.sin(ay);
-        cp[vi]     = pivX + (rx * cy + dz * sy);
-        cp[vi + 1] = py + ry;
-        cp[vi + 2] = pz + (-rx * sy + dz * cy);
-      }
-      sb.mesh.setPositions(cp);
-      sb.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
-    } else if (drone.armL || drone.armR) {
-      if (drone.armL) drone.armL.setLocalEulerAngles(0, -sweepDeg, -flapDeg);
-      if (drone.armR) drone.armR.setLocalEulerAngles(0, sweepDeg, flapDeg);
-    }
-
-    // L) Real planar mirrors — update ALL unoccluded visible mirrors smoothly every frame (no angle freezing or snapping!)
+    let mirrorRenderedThisFrame = false;
     if (mirrorSys) {
       if (!mirrorSys.enabled) {
         for (const m of mirrorSys.mirrors) m.camEnt.enabled = false;
         mirrorSys.activeMirrorName = null;
-        return;
-      }
-
-      let activeName = null;
-      let anyEnabled = false;
-      for (const m of mirrorSys.mirrors) {
-        m.camEnt.enabled = false;
-        tmpDiff.sub2(camPos, m.centerW);
-        const dPlane = tmpDiff.dot(m.normalW);
-        if (dPlane <= 0.05) continue;
-        const dist = tmpDiff.length();
-        const dirToM = tmpToM.sub2(m.centerW, camPos).normalize();
-        const lookDot = forward.dot(dirToM);
-        // Wide FOV frustum check (-0.48) + wall occlusion check + mobile render throttle to protect WKWebView GPU!
-        const maxMirrorDist = isInAppGpu ? 4.5 : (isMobileGpu ? 5.5 : 9.5);
-        const mirrorMinMs = isInAppGpu ? 80 : (isMobileGpu ? 50 : 0);
-        if (dist < maxMirrorDist && lookDot > -0.48 && !isRayBlockedByWall(camPos, dirToM, dist)) {
+      } else {
+        const visible = [];
+        const maxMirrorDist = isInAppGpu ? 4.0 : (isMobileGpu ? 4.8 : 6.8);
+        for (const m of mirrorSys.mirrors) {
+          m.camEnt.enabled = false;
+          tmpDiff.sub2(camPos, m.centerW);
+          const dPlane = tmpDiff.dot(m.normalW);
+          if (dPlane <= 0.05) continue;
+          const dist = tmpDiff.length();
+          if (dist >= maxMirrorDist) continue;
+          const dirToM = tmpToM.sub2(m.centerW, camPos).normalize();
+          const lookDot = forward.dot(dirToM);
+          if (lookDot > 0.12 && !isRayBlockedByWall(camPos, dirToM, dist)) {
+            visible.push({ m, dist });
+          }
+        }
+        let activeName = null;
+        if (visible.length > 0) {
+          // Pick the stalest visible mirror (round-robin when 2 mirrors are visible -> NEVER double-renders scene in 1 frame!)
+          visible.sort((a, b) => a.m.lastRenderMs - b.m.lastRenderMs);
+          const pick = visible[0];
+          const m = pick.m;
+          // Close up (< 2.2m) renders at smooth 30Hz desktop / 18Hz mobile; medium/far throttles gently -> halves GPU cost!
+          const mirrorMinMs = isInAppGpu ? 95 : (isMobileGpu ? (pick.dist < 2.2 ? 55 : 95) : (pick.dist < 2.2 ? 32 : (pick.dist < 4.5 ? 50 : 85)));
           if (!m.initialized || perfNow - m.lastRenderMs >= mirrorMinMs) {
             positionMirrorCamera(m, camPos);
+            m.camEnt.camera.frustumCulling = mirrorSys.warmedUp;
             m.camEnt.enabled = true;
             m.initialized = true;
+            mirrorSys.warmedUp = true;
             m.lastRenderMs = perfNow;
+            mirrorRenderedThisFrame = true;
           }
-          activeName = activeName || m.name;
-          anyEnabled = true;
+          activeName = m.name;
+        } else {
+          const uninit = mirrorSys.mirrors.find((m) => !m.initialized);
+          if (uninit) {
+            const fakeEye = uninit.centerW.clone().add(uninit.normalW.clone().mulScalar(1.15));
+            positionMirrorCamera(uninit, fakeEye);
+            // Very first mirror warmup frame runs with frustumCulling=false behind loading screen to pre-compile ALL mirror-RT shaders!
+            uninit.camEnt.camera.frustumCulling = mirrorSys.warmedUp;
+            uninit.camEnt.enabled = true;
+            uninit.initialized = true;
+            mirrorSys.warmedUp = true;
+            uninit.lastRenderMs = perfNow;
+            activeName = uninit.name;
+            mirrorRenderedThisFrame = true;
+          }
         }
+        mirrorSys.activeMirrorName = activeName;
       }
+    }
 
-      if (!anyEnabled) {
-        const uninit = mirrorSys.mirrors.find((m) => !m.initialized);
-        if (uninit) {
-          const fakeEye = uninit.centerW.clone().add(uninit.normalW.clone().mulScalar(1.15));
-          positionMirrorCamera(uninit, fakeEye);
-          uninit.camEnt.enabled = true;
-          uninit.initialized = true;
-          uninit.lastRenderMs = perfNow;
-          activeName = uninit.name;
+    // K) Tiny flying flapping mini-Benson avatar (only runs 8,889-vert CPU skinning + GPU upload when a mirror is actually rendering!)
+    drone.root.enabled = mirrorRenderedThisFrame || drone.forcedFlapDeg !== null;
+    if (drone.root.enabled) {
+      const fwdSpeed = state.vel.dot(forward);
+      const sideSpeed = state.vel.dot(right);
+      const climbSpeed = Math.max(0, state.vel.y || 0);
+      const horizSpeed = Math.hypot(fwdSpeed, sideSpeed);
+      const effort = Math.min(1.0, horizSpeed * 0.42 + climbSpeed * 0.85);
+
+      const flapRadPerSec = 14.4 + effort * 11.8;
+      flapPhase = (flapPhase + flapRadPerSec * safeDt) % (Math.PI * 2);
+
+      const bobY = Math.sin(flapPhase - 1.15) * (0.0085 + effort * 0.005);
+      drone.root.setPosition(camPos.x, camPos.y + bobY, camPos.z);
+
+      const pitchTilt = Math.max(-20, Math.min(20, -fwdSpeed * 5.2 + state.pitch * 0.35 + Math.cos(flapPhase) * 2.2));
+      const rollTilt = Math.max(-24, Math.min(24, -sideSpeed * 7.5 + state.roll * 2.2));
+      drone.root.setEulerAngles(0, state.yaw, 0);
+      drone.bodyRoot.setLocalEulerAngles(pitchTilt, 0, rollTilt);
+
+      const wave = Math.sin(flapPhase) + 0.16 * Math.sin(2.0 * flapPhase);
+      const ampDeg = 27.0 + effort * 12.0;
+      const flapDeg = drone.forcedFlapDeg !== null ? drone.forcedFlapDeg : (wave * ampDeg + 4.0);
+      const sweepDeg = drone.forcedFlapDeg !== null ? 0.0 : (Math.cos(flapPhase) * (4.5 + effort * 3.0));
+      if (drone.skinBody && (drone.forcedFlapDeg !== null || perfNow - drone.skinBody.lastSkinMs >= (isMobileGpu ? 45 : 16))) {
+        const sb = drone.skinBody;
+        sb.lastSkinMs = perfNow;
+        const flapRad = (flapDeg * Math.PI) / 180.0;
+        const sweepRad = (sweepDeg * Math.PI) / 180.0;
+        const rp = sb.restPos;
+        const cp = sb.curPos;
+        const idx = sb.idx;
+        const side = sb.side;
+        const wArr = sb.w;
+        const px = sb.px;
+        const py = sb.py;
+        const pz = sb.pz;
+        for (let k = 0; k < idx.length; k++) {
+          const vi = idx[k] * 3;
+          const s = side[k];
+          const w = wArr[k];
+          const pivX = s * px;
+          const dx = rp[vi] - pivX;
+          const dy = rp[vi + 1] - py;
+          const dz = rp[vi + 2] - pz;
+          const az = s * w * flapRad;
+          const cz = Math.cos(az);
+          const sz = Math.sin(az);
+          const rx = dx * cz - dy * sz;
+          const ry = dx * sz + dy * cz;
+          const ay = s * w * sweepRad;
+          const cy = Math.cos(ay);
+          const sy = Math.sin(ay);
+          cp[vi]     = pivX + (rx * cy + dz * sy);
+          cp[vi + 1] = py + ry;
+          cp[vi + 2] = pz + (-rx * sy + dz * cy);
         }
+        sb.mesh.setPositions(cp);
+        sb.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+      } else if (drone.armL || drone.armR) {
+        if (drone.armL) drone.armL.setLocalEulerAngles(0, -sweepDeg, -flapDeg);
+        if (drone.armR) drone.armR.setLocalEulerAngles(0, sweepDeg, flapDeg);
       }
-      mirrorSys.activeMirrorName = activeName;
     }
   }
 
