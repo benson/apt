@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live34';
+import { createLiveWorld } from './live_world.js?v=live35';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -1240,7 +1240,7 @@ async function setViewMode(mode) {
     const rawHybridUrl = useMobileAsset
       ? './assets/apartment_mobile.glb'
       : ((sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_desktop.glb');
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live34` : `${rawHybridUrl}?v=live34`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live35` : `${rawHybridUrl}?v=live35`;
     setLoading(true, 'loading apartment…', 22);
     try {
       await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity, null, (received, total) => {

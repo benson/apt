@@ -1697,13 +1697,14 @@ function buildFlyingBensonEntity(app, droneLayerId) {
     modelRoot: null,
     armL: null,
     armR: null,
+    skinBody: null,
     loaded: false,
     forcedFlapDeg: null,
   };
 
   const qp = new URLSearchParams(window.location.search);
   const bVar = qp.get('bensonVar');
-  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live34';
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live35';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -1712,11 +1713,16 @@ function buildFlyingBensonEntity(app, droneLayerId) {
       bodyRoot.addChild(ent);
 
       const seenMats = new Set();
+      let bodyMesh = null;
       for (const rc of ent.findComponents('render')) {
         rc.layers = [droneLayerId];
         rc.castShadows = false;
         rc.receiveShadows = false;
+        const isBodyNode = (rc.entity && rc.entity.name === 'benson_body');
         for (const mi of rc.meshInstances || []) {
+          if (isBodyNode && !bodyMesh && mi.mesh && typeof mi.mesh.getPositions === 'function') {
+            bodyMesh = mi.mesh;
+          }
           const m = mi.material;
           if (!m || seenMats.has(m)) continue;
           seenMats.add(m);
@@ -1731,6 +1737,53 @@ function buildFlyingBensonEntity(app, droneLayerId) {
             m.emissive.set(eGain, eGain, eGain);
           }
           m.update();
+        }
+      }
+
+      // Build smooth C1 continuous shoulder skinning on the single unbroken body mesh (ZERO cuts, ZERO spikes, ZERO gaps!)
+      if (bodyMesh) {
+        const posArr = [];
+        const vc = bodyMesh.getPositions(posArr);
+        if (vc > 0 && posArr.length >= 9) {
+          const restPos = new Float32Array(posArr);
+          const curPos = new Float32Array(posArr);
+          const px = 0.03985;
+          const py = 0.0188;
+          const pz = -0.03831;
+          const x0 = 0.025;
+          const x1 = 0.056;
+          const armIdx = [];
+          const armSide = [];
+          const armW = [];
+          for (let i = 0; i < vc; i++) {
+            const x = restPos[i * 3];
+            const z = restPos[i * 3 + 2];
+            const ax = Math.abs(x);
+            if (ax <= x0 || z >= 0.008) continue;
+            const tx = Math.max(0, Math.min(1, (ax - x0) / (x1 - x0)));
+            const wx = 0.5 - 0.5 * Math.cos(Math.PI * tx);
+            // Smoothly feather lower armpit / rib zone toward torso so chest stays solid
+            const tz = z > -0.012 ? Math.max(0, Math.min(1, (0.008 - z) / 0.020)) : 1.0;
+            const wz = 0.5 - 0.5 * Math.cos(Math.PI * tz);
+            const w = wx * wz;
+            if (w > 0.002) {
+              armIdx.push(i);
+              armSide.push(x >= 0 ? 1 : -1);
+              armW.push(w);
+            }
+          }
+          avatar.skinBody = {
+            mesh: bodyMesh,
+            restPos,
+            curPos,
+            px,
+            py,
+            pz,
+            idx: new Int32Array(armIdx),
+            side: new Int8Array(armSide),
+            w: new Float32Array(armW),
+            lastSkinMs: 0,
+          };
         }
       }
 
@@ -5180,7 +5233,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     const effWx = timeOfDayMode === 'day'
       ? { ...wx, night: 0, dusk: 0 }
       : timeOfDayMode === 'dusk'
-        ? { ...wx, night: 0.28, dusk: 0.92 }
+        ? { ...wx, night: 0.80, dusk: 0.96 }
         : timeOfDayMode === 'night'
           ? { ...wx, night: 1.0, dusk: 0.0 }
           : wx;
@@ -5364,30 +5417,31 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       steamLedMat.update();
     }
 
-    // I) REALISTIC DYNAMIC LIGHTING SIMULATION (dramatic lights-on vs lights-off contrast + per-room darkness + dynamic local shadows!)
+    // I) REALISTIC DYNAMIC LIGHTING SIMULATION (dramatic lights-on vs lights-off contrast + moody dim dusk + per-room darkness!)
     const effNight = Math.max(0, Math.min(1, effWx.night || 0));
     const effDusk = Math.max(0, Math.min(1, effWx.dusk || 0));
     const dayFactor = Math.max(0, 1.0 - effNight);
+    const pureDay = Math.max(0, dayFactor - 0.65 * effDusk);
     const activeRatio = countActiveRoomLightsRatio();
     const keyL = callbacks.keyLight && callbacks.keyLight.light;
     const fillL = callbacks.fillLight && callbacks.fillLight.light;
 
     if (app && app.scene) {
-      // Keep global roomBounce low so turning OFF lights in one room makes THAT room genuinely dark at night!
-      const skyBase = 0.005 + 0.50 * dayFactor + 0.12 * effDusk * (1.0 - effNight);
+      // Keep global ambient & skybox genuinely low at dusk/night so turning OFF lights makes interior rooms moody & dark!
+      const skyBase = 0.005 + 0.50 * pureDay + 0.055 * effDusk;
       const roomBounce = activeRatio * (0.09 + 0.03 * effNight);
       app.scene.skyboxIntensity = Math.min(0.62, skyBase + roomBounce);
 
-      const ambR = 0.005 + 0.30 * dayFactor + 0.11 * effDusk + activeRatio * 0.055;
-      const ambG = 0.006 + 0.30 * dayFactor + 0.07 * effDusk + activeRatio * 0.048;
-      const ambB = 0.010 + 0.32 * dayFactor + 0.05 * effDusk + activeRatio * 0.038;
+      const ambR = 0.005 + 0.30 * pureDay + 0.048 * effDusk + activeRatio * 0.055;
+      const ambG = 0.006 + 0.30 * pureDay + 0.028 * effDusk + activeRatio * 0.048;
+      const ambB = 0.010 + 0.32 * pureDay + 0.026 * effDusk + activeRatio * 0.038;
       app.scene.ambientLight.set(Math.min(0.42, ambR), Math.min(0.41, ambG), Math.min(0.40, ambB));
     }
     if (keyL) {
-      keyL.intensity = 0.004 + 0.44 * dayFactor + 0.10 * effDusk + activeRatio * 0.045;
+      keyL.intensity = 0.004 + 0.44 * pureDay + 0.032 * effDusk + activeRatio * 0.045;
     }
     if (fillL) {
-      fillL.intensity = 0.002 + 0.18 * dayFactor + activeRatio * 0.025;
+      fillL.intensity = 0.002 + 0.18 * pureDay + 0.012 * effDusk + activeRatio * 0.025;
     }
 
     if (practicalLightsRoot) {
@@ -5406,11 +5460,11 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       const livBlindGain = livCount > 0 ? (0.22 + 0.78 * (livOpenSum / livCount)) : 1.0;
       const bedBlindGain = bedCount > 0 ? (0.22 + 0.78 * (bedOpenSum / bedCount)) : 1.0;
 
-      // 1) Window daylight / moonlight (responsive to open/closed blinds!)
-      const winInt = 0.012 + 0.28 * dayFactor + 0.10 * effDusk;
-      const winR = 0.36 * effNight + (0.96 + 0.04 * effDusk) * dayFactor;
-      const winG = 0.46 * effNight + (0.98 - 0.16 * effDusk) * dayFactor;
-      const winB = 0.72 * effNight + (1.00 - 0.30 * effDusk) * dayFactor;
+      // 1) Window daylight / golden-hour dusk spill / moonlight (responsive to open/closed blinds!)
+      const winInt = 0.012 + 0.28 * pureDay + 0.13 * effDusk;
+      const winR = 0.36 * effNight * (1.0 - effDusk) + 0.96 * pureDay + 1.00 * effDusk;
+      const winG = 0.46 * effNight * (1.0 - effDusk) + 0.98 * pureDay + 0.56 * effDusk;
+      const winB = 0.72 * effNight * (1.0 - effDusk) + 1.00 * pureDay + 0.34 * effDusk;
       for (const [nm, gain] of [['day-living-win', livBlindGain], ['day-bedroom-win', bedBlindGain]]) {
         const le = practicalLightsRoot.findByName(nm);
         if (le && le.light) {
@@ -5551,12 +5605,49 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     drone.root.setEulerAngles(0, state.yaw, 0);
     drone.bodyRoot.setLocalEulerAngles(pitchTilt, 0, rollTilt);
 
-    if (drone.armL || drone.armR) {
-      // Slightly brisker downstroke & graceful upstroke (+flapDeg = wings UP, -flapDeg = wings DOWN)
-      const wave = Math.sin(flapPhase) + 0.16 * Math.sin(2.0 * flapPhase);
-      const ampDeg = 27.0 + effort * 12.0;
-      const flapDeg = drone.forcedFlapDeg !== null ? drone.forcedFlapDeg : (wave * ampDeg + 4.0);
-      const sweepDeg = Math.cos(flapPhase) * (4.5 + effort * 3.0);
+    // Smooth C1 continuous shoulder skinning on the unbroken jacket mesh (ZERO cuts, ZERO spikes, ZERO gaps!)
+    const wave = Math.sin(flapPhase) + 0.16 * Math.sin(2.0 * flapPhase);
+    const ampDeg = 27.0 + effort * 12.0;
+    const flapDeg = drone.forcedFlapDeg !== null ? drone.forcedFlapDeg : (wave * ampDeg + 4.0);
+    const sweepDeg = drone.forcedFlapDeg !== null ? 0.0 : (Math.cos(flapPhase) * (4.5 + effort * 3.0));
+    if (drone.skinBody && (drone.forcedFlapDeg !== null || perfNow - drone.skinBody.lastSkinMs >= (isMobileGpu ? 33 : 16))) {
+      const sb = drone.skinBody;
+      sb.lastSkinMs = perfNow;
+      const flapRad = (flapDeg * Math.PI) / 180.0;
+      const sweepRad = (sweepDeg * Math.PI) / 180.0;
+      const rp = sb.restPos;
+      const cp = sb.curPos;
+      const idx = sb.idx;
+      const side = sb.side;
+      const wArr = sb.w;
+      const px = sb.px;
+      const py = sb.py;
+      const pz = sb.pz;
+      for (let k = 0; k < idx.length; k++) {
+        const vi = idx[k] * 3;
+        const s = side[k];
+        const w = wArr[k];
+        const pivX = s * px;
+        const dx = rp[vi] - pivX;
+        const dy = rp[vi + 1] - py;
+        const dz = rp[vi + 2] - pz;
+        // 1) Smooth Z-axis wing flap (+flapRad lifts wings UP, -flapRad drives wings DOWN)
+        const az = s * w * flapRad;
+        const cz = Math.cos(az);
+        const sz = Math.sin(az);
+        const rx = dx * cz - dy * sz;
+        const ry = dx * sz + dy * cz;
+        // 2) Subtle Y-axis forward/back sweep
+        const ay = s * w * sweepRad;
+        const cy = Math.cos(ay);
+        const sy = Math.sin(ay);
+        cp[vi]     = pivX + (rx * cy + dz * sy);
+        cp[vi + 1] = py + ry;
+        cp[vi + 2] = pz + (-rx * sy + dz * cy);
+      }
+      sb.mesh.setPositions(cp);
+      sb.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+    } else if (drone.armL || drone.armR) {
       if (drone.armL) drone.armL.setLocalEulerAngles(0, -sweepDeg, -flapDeg);
       if (drone.armR) drone.armR.setLocalEulerAngles(0, sweepDeg, flapDeg);
     }
