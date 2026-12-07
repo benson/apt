@@ -1954,7 +1954,7 @@ function createSoftBodySystem(rootEntity, sound) {
 
   function classifySoft(name) {
     if (name.includes('xp_pillow')) {
-      return { label: 'click · squish xp bliss pillow', toast: 'xp bliss pillow · squish', radius: 0.20, depth: 0.056, stiffness: 16.0, damping: 5.2, bulge: 0.28, pushAlongRay: true };
+      return { label: 'click · squish couch pillow', toast: 'couch pillow · squish', radius: 0.20, depth: 0.056, stiffness: 16.0, damping: 5.2, bulge: 0.28, pushAlongRay: true };
     }
     if (name.includes('_pil_')) {
       return { label: 'click · fluff bed pillow', toast: 'bed pillow · decompressing…', radius: 0.25, depth: 0.062, stiffness: 12.5, damping: 5.6, bulge: 0.26, pushAlongRay: true };
@@ -2589,8 +2589,8 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
           name: ent.name,
           isXp,
           bounce: isXp ? 0.28 : 0.18,
-          label: isXp ? 'click / G · pick up xp bliss pillow' : 'click / G · pick up bed pillow',
-          shortName: isXp ? 'xp bliss pillow' : 'bed pillow',
+          label: isXp ? 'click / G · pick up couch pillow' : 'click / G · pick up bed pillow',
+          shortName: isXp ? 'couch pillow' : 'bed pillow',
           mesh,
           worldMat,
           invWorldMat,
