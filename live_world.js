@@ -414,9 +414,46 @@ function createBensonSiteRenderer() {
       { title: 'process', url: 'https://bensonperry.com/thoughts/?post=process' },
       { title: 'taste ?', url: 'https://bensonperry.com/thoughts/?post=taste' },
     ],
-    recentListens: [],
+    recentListens: FALLBACK_SPOTIFY.recent.map((r) => ({ title: `${r.name} — ${r.artist}`, url: r.url, imgSrc: r.art || null })),
     fetchedLive: false,
   };
+
+  const siteArtImgs = new Map();
+  const siteOembedReq = new Set();
+  function loadSiteArtSafe(src, key, isHd = false) {
+    if (!src || !key) return;
+    const im = new Image();
+    if (!src.startsWith('data:')) im.crossOrigin = 'anonymous';
+    im.onload = () => {
+      const cur = siteArtImgs.get(key);
+      if (!cur || isHd || im.naturalWidth > cur.naturalWidth) {
+        siteArtImgs.set(key, im);
+      }
+    };
+    im.src = src;
+  }
+  function preloadSiteListensArt(list) {
+    for (const item of list || []) {
+      const key = item.url || item.imgSrc || item.title;
+      if (!key) continue;
+      if (item.imgSrc && !siteArtImgs.has(key)) {
+        const resolved = item.imgSrc.startsWith('http') || item.imgSrc.startsWith('data:')
+          ? item.imgSrc
+          : resolveSiteUrl(item.imgSrc);
+        loadSiteArtSafe(resolved, key, false);
+      }
+      if (item.url && item.url.includes('open.spotify.com/') && !siteOembedReq.has(item.url)) {
+        siteOembedReq.add(item.url);
+        fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(item.url)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data && data.thumbnail_url) loadSiteArtSafe(data.thumbnail_url, key, true);
+          })
+          .catch(() => {});
+      }
+    }
+  }
+  preloadSiteListensArt(siteData.recentListens);
 
   function resolveSiteUrl(href) {
     if (!href) return 'https://bensonperry.com/';
@@ -469,17 +506,20 @@ function createBensonSiteRenderer() {
         }
         if (parsedThoughts.length >= 2) siteData.thoughts = parsedThoughts;
 
-        // Parse recent listens album links
+        // Parse recent listens album links & real Spotify album cover art!
         const listens = [];
-        for (const a of doc.querySelectorAll('#spotify-recent a, section.spotify a')) {
+        for (const a of doc.querySelectorAll('#spotify-recent a.album-wrap, #spotify-recent a, section.spotify a')) {
           const href = a.getAttribute('href');
           const img = a.querySelector('img');
-          const title = (a.getAttribute('title') || a.textContent || '').trim().replace(/\s+/g, ' ');
-          if (href && listens.length < 8) {
-            listens.push({ title: title.slice(0, 32), url: resolveSiteUrl(href), imgSrc: img ? img.getAttribute('src') : null });
+          const title = (a.getAttribute('title') || (img && img.getAttribute('alt')) || a.textContent || '').trim().replace(/\s+/g, ' ');
+          if (href && listens.length < 8 && !listens.some((x) => x.url === resolveSiteUrl(href))) {
+            listens.push({ title: title.slice(0, 42), url: resolveSiteUrl(href), imgSrc: img ? img.getAttribute('src') : null });
           }
         }
-        if (listens.length) siteData.recentListens = listens;
+        if (listens.length) {
+          siteData.recentListens = listens;
+          preloadSiteListensArt(listens);
+        }
 
         siteData.fetchedLive = true;
         break;
@@ -574,21 +614,35 @@ function createBensonSiteRenderer() {
     const capW = ctx.measureText(caption).width;
     ctx.fillText(caption, wx0 + W * cellW - capW, wy0 + H * cellH + 8);
 
-    // Recent listens row under hero viewport (clickable Spotify album chips)
+    // Recent listens row under hero viewport (REAL live Spotify album cover art + clickable Spotify links!)
     ctx.fillStyle = '#767676';
     ctx.font = '10.5px Georgia, serif';
     ctx.fillText('recent listens', lx, 344);
     const albColors = ['#3b2f2f', '#4e6b58', '#8a4c32', '#2d3f5e', '#6f4c7a', '#b08b46', '#33423b', '#7b323b'];
     const listens = siteData.recentListens;
-    for (let i = 0; i < Math.max(5, Math.min(8, listens.length || 5)); i++) {
-      const ax = lx + i * 28;
-      const ay = 352;
-      ctx.fillStyle = albColors[i % albColors.length];
-      ctx.fillRect(ax, ay, 22, 22);
-      ctx.strokeStyle = 'rgba(0,0,0,0.24)';
-      ctx.strokeRect(ax + 0.5, ay + 0.5, 21, 21);
-      if (listens[i]) {
-        linkRects.push({ x: ax, y: ay, w: 22, h: 22, url: listens[i].url, label: listens[i].title || 'spotify album' });
+    const nShow = Math.max(5, Math.min(6, listens.length || 5));
+    for (let i = 0; i < nShow; i++) {
+      const ax = lx + i * 37;
+      const ay = 351;
+      const sz = 32;
+      const item = listens[i];
+      const key = item ? (item.url || item.imgSrc || item.title) : null;
+      const artIm = key ? siteArtImgs.get(key) : null;
+      if (artIm && artIm.complete && artIm.naturalWidth > 0) {
+        try {
+          ctx.drawImage(artIm, ax, ay, sz, sz);
+        } catch {
+          ctx.fillStyle = albColors[i % albColors.length];
+          ctx.fillRect(ax, ay, sz, sz);
+        }
+      } else {
+        ctx.fillStyle = albColors[i % albColors.length];
+        ctx.fillRect(ax, ay, sz, sz);
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.strokeRect(ax + 0.5, ay + 0.5, sz - 1, sz - 1);
+      if (item) {
+        linkRects.push({ x: ax, y: ay, w: sz, h: sz, url: item.url, label: item.title || 'spotify album' });
       }
     }
     // Thoughts column right beside recent listens on left-bottom
@@ -1649,7 +1703,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
 
   const qp = new URLSearchParams(window.location.search);
   const bVar = qp.get('bensonVar');
-  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live32';
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live34';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
