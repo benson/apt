@@ -1649,7 +1649,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
 
   const qp = new URLSearchParams(window.location.search);
   const bVar = qp.get('bensonVar');
-  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live31';
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live32';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -1737,15 +1737,23 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
   const kUp = [sY * sX, cX, cY * sX];
   const kRight = [-cY, 0, sY];
 
-  const isMobile = (typeof window !== 'undefined') && (
-    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
-    window.innerWidth <= 768
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  const isInApp = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(ua);
+  const isMobile = isInApp || /iPhone|iPad|iPod|Android|Mobile/i.test(ua) || (
+    (typeof window !== 'undefined') && (
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+      window.innerWidth <= 768
+    )
   );
+  const mFullW = isInApp ? 256 : (isMobile ? 384 : 1536);
+  const mFullH = isInApp ? 512 : (isMobile ? 768 : 3072);
+  const mBath = isInApp ? 256 : (isMobile ? 384 : 1536);
+  const mKnifeW = isInApp ? 192 : (isMobile ? 256 : 768);
   const specs = [
-    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: isMobile ? 640 : 1536, resH: isMobile ? 1280 : 3072 },
-    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: isMobile ? 640 : 1536, resH: isMobile ? 640 : 1536 },
-    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: isMobile ? 640 : 1536, resH: isMobile ? 1280 : 3072 },
-    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: isMobile ? 384 : 768, resH: isMobile ? 1280 : 3072 },
+    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: mFullW, resH: mFullH },
+    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: mBath, resH: mBath },
+    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: mFullW, resH: mFullH },
+    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: mKnifeW, resH: mFullH },
   ];
 
   const worldLayer = app.scene.layers.getLayerByName('World');
@@ -4858,9 +4866,13 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       rc.castShadows = true;
     }
   }
-  const isMobileGpu = (typeof window !== 'undefined') && (
-    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
-    window.innerWidth <= 768
+  const uaStr = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  const isInAppGpu = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(uaStr);
+  const isMobileGpu = isInAppGpu || /iPhone|iPad|iPod|Android|Mobile/i.test(uaStr) || (
+    (typeof window !== 'undefined') && (
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+      window.innerWidth <= 768
+    )
   );
   let fanAngle = 0;
   let fanSpeedMode = 1;
@@ -5103,7 +5115,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     const wx = bensonSite.getWeather();
 
     // A) Live animated bensonperry.com on left curved 34" ultrawide
-    if (siteState && perfNow - siteState.lastDrawMs >= 100) {
+    if (siteState && perfNow - siteState.lastDrawMs >= (isMobileGpu ? 250 : 100)) {
       siteState.lastDrawMs = perfNow;
       bensonSite.drawFullMonitor();
       siteState.tex.upload();
@@ -5206,7 +5218,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       for (const ct of danglingCoats) {
         if (ct.clothMeshes && ct.clothMeshes.length > 0) {
           // Real-time soft-body cloth bend on the 3D garment vertices (collar pinned to peg, lower torso & sleeves flex & ripple!)
-          if (perfNow - ct.lastClothMs >= 33) {
+          if (perfNow - ct.lastClothMs >= (isMobileGpu ? 75 : 33)) {
             ct.lastClothMs = perfNow;
             const bendU = (ct.az * Math.PI) / 180.0;
             const bendW = (ct.ax * Math.PI) / 180.0;
@@ -5246,7 +5258,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         fb.ent.setLocalRotation(fb.outQ);
       }
       // Dynamically refresh the active room ceiling light's shadow map so spinning blades cast live rotating shadows!
-      const shadowIntervalMs = isMobileGpu ? 60 : (fanSpeedMode === 2 ? 20 : 33);
+      const shadowIntervalMs = isInAppGpu ? 90 : (isMobileGpu ? 65 : (fanSpeedMode === 2 ? 20 : 33));
       if (practicalLightsRoot && cameraEntity && perfNow - lastFanShadowMs >= shadowIntervalMs) {
         lastFanShadowMs = perfNow;
         toL(cameraEntity.getPosition(), tmpCamLocal);
@@ -5377,19 +5389,29 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       const clkLe = practicalLightsRoot.findByName('elec-kitchen-clk');
       if (clkLe && clkLe.light) clkLe.light.intensity = 0.05 + 0.11 * effNight;
 
-      // 4) Permanent on-demand room shadows (ALL rooms stay consistently shadowed from frame 1 -> ZERO shadow pop-in!)
+      // 4) Permanent on-demand room shadows on desktop; single active-room shadow map on mobile/in-app browsers (4x less VRAM!)
+      let mobileActiveRoomLight = null;
+      if (isMobileGpu && cameraEntity) {
+        toL(cameraEntity.getPosition(), tmpCamLocal);
+        const cu = tmpCamLocal[0];
+        const cw = tmpCamLocal[2];
+        if (cu >= -0.7 && cu <= 1.3 && cw < -0.1) mobileActiveRoomLight = 'lamp-bath-vanity';
+        else if (cu < 0.8) mobileActiveRoomLight = 'ceil-living';
+        else if (cu < 4.4) mobileActiveRoomLight = 'ceil-office';
+        else mobileActiveRoomLight = 'ceil-bedroom';
+      }
       for (const nm of roomShadowLights) {
         const le = practicalLightsRoot.findByName(nm);
         if (!le || !le.light) continue;
-        const active = le.light.intensity > 0.05;
+        const active = le.light.intensity > 0.05 && (!isMobileGpu || nm === mobileActiveRoomLight);
         if (!shadowInitDone.has(nm)) {
           shadowInitDone.add(nm);
-          le.light.shadowResolution = isMobileGpu ? 256 : 512;
+          le.light.shadowResolution = isInAppGpu ? 128 : (isMobileGpu ? 192 : 512);
           le.light.shadowBias = 0.09;
           le.light.normalOffsetBias = 0.025;
           le.light.shadowDistance = 7.0;
           le.light.castShadows = active;
-          le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
+          if (active) le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
         } else if (le.light.castShadows !== active) {
           le.light.castShadows = active;
           if (active) le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;
@@ -5503,13 +5525,16 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         const dist = tmpDiff.length();
         const dirToM = tmpToM.sub2(m.centerW, camPos).normalize();
         const lookDot = forward.dot(dirToM);
-        // Wide FOV frustum check (-0.48) + wall occlusion check so a mirror behind a wall in the next room NEVER steals updates!
-        const maxMirrorDist = isMobileGpu ? 6.5 : 9.5;
+        // Wide FOV frustum check (-0.48) + wall occlusion check + mobile render throttle to protect WKWebView GPU!
+        const maxMirrorDist = isInAppGpu ? 4.5 : (isMobileGpu ? 5.5 : 9.5);
+        const mirrorMinMs = isInAppGpu ? 80 : (isMobileGpu ? 50 : 0);
         if (dist < maxMirrorDist && lookDot > -0.48 && !isRayBlockedByWall(camPos, dirToM, dist)) {
-          positionMirrorCamera(m, camPos);
-          m.camEnt.enabled = true;
-          m.initialized = true;
-          m.lastRenderMs = perfNow;
+          if (!m.initialized || perfNow - m.lastRenderMs >= mirrorMinMs) {
+            positionMirrorCamera(m, camPos);
+            m.camEnt.enabled = true;
+            m.initialized = true;
+            m.lastRenderMs = perfNow;
+          }
           activeName = activeName || m.name;
           anyEnabled = true;
         }

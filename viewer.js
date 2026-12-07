@@ -1,9 +1,16 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live31';
+import { createLiveWorld } from './live_world.js?v=live32';
 
+const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
 const isCoarsePointer = () => Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-const isMobileViewport = () => isCoarsePointer() || window.innerWidth <= 768;
+const isMobileViewport = () => isInAppBrowser || /iPhone|iPad|iPod|Android|Mobile/i.test(UA) || isCoarsePointer() || window.innerWidth <= 768;
 const getResponsiveFov = () => (window.innerWidth <= 640 && window.innerHeight > window.innerWidth ? 74 : 65);
+
+// Initialize self-hosted 29KB meshopt decoder (zero CDN, fast mobile/in-app browser decompression!)
+if (typeof pc.meshoptInitialize === 'function') {
+  pc.meshoptInitialize({ url: './vendor/meshopt_decoder.mjs' });
+}
 
 const els = {
   canvas: document.getElementById('splat-canvas'),
@@ -45,7 +52,7 @@ const state = {
   wallCollision: true,
   navMode: 'drone', // 'drone' | 'orbit'
   moveSpeed: 1.0,
-  dpr: isMobileViewport() ? Math.min(window.devicePixelRatio || 1, 1.35) : 1.35,
+  dpr: isInAppBrowser ? 1.0 : (isMobileViewport() ? Math.min(window.devicePixelRatio || 1, 1.25) : 1.35),
   lodScale: 1.8,
   fov: getResponsiveFov(),
   budget: 2_000_000,
@@ -88,15 +95,10 @@ function setLoading(visible, status = '', progress = null) {
 }
 
 function getThemeClearColor() {
-  const theme = document.documentElement.getAttribute('data-theme');
-  return theme === 'light'
-    ? new pc.Color(0.925, 0.922, 0.91, 1)
-    : new pc.Color(0.047, 0.047, 0.055, 1);
+  return new pc.Color(0.047, 0.047, 0.055, 1);
 }
 
 function syncThemeButton() {
-  const theme = document.documentElement.getAttribute('data-theme') || 'dark';
-  els.themeToggle.textContent = theme === 'dark' ? 'light' : 'dark';
   if (cameraEntity && cameraEntity.camera) {
     cameraEntity.camera.clearColor = getThemeClearColor();
   }
@@ -219,13 +221,7 @@ function setInteractPrompt(item) {
 }
 
 function updateHintLine() {
-  if (state.navMode === 'orbit') {
-    els.hintLine.textContent = 'drag to orbit · right-drag pan · click switches/tv/site links · drag pillows · kick ball';
-  } else if (state.pointerLocked) {
-    els.hintLine.textContent = 'flying drone · mouse steer · wasd move · space/q up & down · click reticle to interact · esc exit';
-  } else {
-    els.hintLine.textContent = 'click viewport to fly drone · wasd move · click switches/tv/site links · drag pillows · kick ball';
-  }
+  // Top-left hint text removed for a cleaner viewport (controls live inside Menu)
 }
 
 function setNavMode(mode) {
@@ -503,24 +499,65 @@ function moveWithCollision(step) {
   }
 }
 
-function loadGlbIntoEntity(url, name, parent, transform = null) {
-  return new Promise((resolve, reject) => {
-    const asset = new pc.Asset(name, 'container', { url });
-    asset.on('load', () => {
-      const entity = asset.resource.instantiateRenderEntity();
-      entity.name = name;
-      if (transform) {
-        if (transform.position) entity.setLocalPosition(...transform.position);
-        if (transform.rotation) entity.setLocalEulerAngles(...transform.rotation);
-        if (transform.scale) {
-          const s = Array.isArray(transform.scale) ? transform.scale : [transform.scale, transform.scale, transform.scale];
-          entity.setLocalScale(...s);
+async function loadGlbIntoEntity(url, name, parent, transform = null, onProgress = null) {
+  let loadUrl = url;
+  let blobUrl = null;
+  if (onProgress && typeof fetch === 'function') {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const total = Number(res.headers.get('content-length')) || 0;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.byteLength;
+          onProgress(received, total);
         }
+        const blob = new Blob(chunks, { type: 'model/gltf-binary' });
+        blobUrl = URL.createObjectURL(blob);
+        loadUrl = blobUrl;
       }
-      parent.addChild(entity);
-      resolve(entity);
+    } catch {
+      loadUrl = url;
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    const asset = new pc.Asset(name, 'container', { url: loadUrl, filename: `${name}.glb` });
+    const cleanup = () => {
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+        blobUrl = null;
+      }
+    };
+    asset.on('load', () => {
+      cleanup();
+      try {
+        const entity = asset.resource.instantiateRenderEntity();
+        entity.name = name;
+        if (transform) {
+          if (transform.position) entity.setLocalPosition(...transform.position);
+          if (transform.rotation) entity.setLocalEulerAngles(...transform.rotation);
+          if (transform.scale) {
+            const s = Array.isArray(transform.scale) ? transform.scale : [transform.scale, transform.scale, transform.scale];
+            entity.setLocalScale(...s);
+          }
+        }
+        parent.addChild(entity);
+        resolve(entity);
+      } catch (e) {
+        reject(e);
+      }
     });
-    asset.on('error', (err) => reject(err));
+    asset.on('error', (err) => {
+      cleanup();
+      reject(err);
+    });
     app.assets.add(asset);
     app.assets.load(asset);
   });
@@ -1199,35 +1236,45 @@ async function setViewMode(mode) {
   } else if (mode === 'sim' && !simRootEntity) {
     simRootEntity = new pc.Entity('hybrid-textured-root');
     app.root.addChild(simRootEntity);
-    const rawHybridUrl = (sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_textured.glb';
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live31` : `${rawHybridUrl}?v=live31`;
-    setLoading(true, 'loading 4k apartment twin…', 40);
+    const useMobileAsset = isMobileViewport();
+    const rawHybridUrl = useMobileAsset
+      ? './assets/apartment_mobile.glb'
+      : ((sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_desktop.glb');
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live32` : `${rawHybridUrl}?v=live32`;
+    setLoading(true, 'loading apartment…', 22);
     try {
-      if (await urlExists(rawHybridUrl)) {
-        await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity);
-        initLiveClocks(simRootEntity);
-        liveWorld = createLiveWorld(app, simRootEntity, cameraEntity, collisionGrid, practicalLightsRoot, {
-          keyLight: keyLightEntity,
-          fillLight: fillLightEntity,
-          windowVideos: (sceneConfig && sceneConfig.windowVideos) || null,
-          onTapTidbyt: () => {
-            if (!liveClocks || !liveClocks.tidbyt) return 'tidbyt';
-            liveClocks.tidbyt.styleOffset = ((liveClocks.tidbyt.styleOffset || 0) + 1) % liveClocks.tidbyt.styles.length;
-            renderTidbytFrame(Date.now());
-            return `tidbyt · ${liveClocks.tidbyt.activeStyle}`;
-          },
-        });
-        if (lastPresence) liveWorld.setPresence(lastPresence);
-        simRootEntity.enabled = state.viewMode === 'sim';
-        setLoading(false, 'ready', 100);
-      } else {
-        setLoading(false);
-        showToast('hybrid 4k mesh still baking…');
-      }
+      await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity, null, (received, total) => {
+        const mb = (received / 1e6).toFixed(1);
+        if (total > 0) {
+          const pct = Math.min(1, received / total);
+          const totMb = (total / 1e6).toFixed(1);
+          setLoading(true, `downloading… ${mb} / ${totMb} mb`, 22 + Math.round(pct * 64));
+        } else {
+          setLoading(true, `downloading… ${mb} mb`, 58);
+        }
+      });
+      setLoading(true, 'building scene…', 90);
+      initLiveClocks(simRootEntity);
+      liveWorld = createLiveWorld(app, simRootEntity, cameraEntity, collisionGrid, practicalLightsRoot, {
+        keyLight: keyLightEntity,
+        fillLight: fillLightEntity,
+        windowVideos: (sceneConfig && sceneConfig.windowVideos) || null,
+        onTapTidbyt: () => {
+          if (!liveClocks || !liveClocks.tidbyt) return 'tidbyt';
+          liveClocks.tidbyt.styleOffset = ((liveClocks.tidbyt.styleOffset || 0) + 1) % liveClocks.tidbyt.styles.length;
+          renderTidbytFrame(Date.now());
+          return `tidbyt · ${liveClocks.tidbyt.activeStyle}`;
+        },
+      });
+      if (lastPresence) liveWorld.setPresence(lastPresence);
+      simRootEntity.enabled = true;
+      // Wait 2 animation frames so the very first visible frame is already rendered (zero black flash!)
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      setLoading(false, 'ready', 100);
     } catch (e) {
       console.error(e);
-      setLoading(false);
-      showToast('could not load hybrid 4k mesh');
+      setLoading(true, 'could not load apartment — tap to retry', 100);
+      els.loadingOverlay?.addEventListener('click', () => window.location.reload(), { once: true });
     }
   }
 }
@@ -1614,14 +1661,6 @@ function dollyCamera(amount) {
 }
 
 function bindUiControls() {
-  els.themeToggle.addEventListener('click', () => {
-    const cur = document.documentElement.getAttribute('data-theme') || 'dark';
-    const next = cur === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('theme', next);
-    syncThemeButton();
-  });
-
   const syncSoundLabel = (on) => {
     if (!els.soundToggle) return;
     const compact = window.innerWidth <= 640;
@@ -1858,25 +1897,33 @@ async function init() {
   bindUiControls();
   bindInputEvents();
 
-  setLoading(true, 'loading config…', 10);
-  try {
-    const res = await fetch('./config.json', { cache: 'no-store' });
-    sceneConfig = await res.json();
-  } catch {
-    sceneConfig = {
-      sceneUrl: './assets/lod-meta.json',
-      fallbackSceneUrl: './assets/scene.sog',
-      defaultPreset: 'high',
-      bookmarks: [{ name: 'overview', position: [-1.25, 1.55, 1.85], target: [0.1, 0.82, -0.75] }],
-    };
-  }
-
-  setLoading(true, 'initializing webgpu / webgl2…', 18);
-  const graphicsDevice = await pc.createGraphicsDevice(els.canvas, {
-    deviceTypes: [pc.DEVICETYPE_WEBGPU, pc.DEVICETYPE_WEBGL2],
-    antialias: false,
-    powerPreference: 'high-performance',
+  // Recover gracefully if iOS Safari / Instagram WKWebView suspends WebGL while backgrounded
+  els.canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    setLoading(true, 'graphics paused — tap to reload', 100);
+    els.loadingOverlay?.addEventListener('click', () => window.location.reload(), { once: true });
   });
+
+  setLoading(true, 'loading config…', 10);
+  const cfgPromise = fetch('./config.json', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  const colPromise = loadCollisionGrid('./assets/collision.json');
+
+  const mobile = isMobileViewport();
+  setLoading(true, mobile ? 'initializing webgl2…' : 'initializing renderer…', 16);
+  const devicePromise = pc.createGraphicsDevice(els.canvas, {
+    deviceTypes: mobile
+      ? [pc.DEVICETYPE_WEBGL2, pc.DEVICETYPE_WEBGPU]
+      : [pc.DEVICETYPE_WEBGPU, pc.DEVICETYPE_WEBGL2],
+    antialias: false,
+    powerPreference: mobile ? 'default' : 'high-performance',
+  });
+
+  const [loadedCfg, , graphicsDevice] = await Promise.all([cfgPromise, colPromise, devicePromise]);
+  sceneConfig = loadedCfg || {
+    bookmarks: [{ name: 'overview', position: [-1.25, 1.55, 1.85], target: [0.1, 0.82, -0.75] }],
+  };
   rendererLabel = graphicsDevice.isWebGPU ? 'webgpu' : 'webgl2';
 
   app = new pc.Application(els.canvas, { graphicsDevice });
@@ -1926,15 +1973,13 @@ async function init() {
   fillLightEntity.setLocalEulerAngles(-35, -145, 0);
   app.root.addChild(fillLightEntity);
 
-  await loadCollisionGrid((sceneConfig && sceneConfig.collisionUrl) || './assets/collision.json');
-
   if (sceneConfig.bookmarks && sceneConfig.bookmarks.length > 0) {
     renderBookmarks(sceneConfig.bookmarks);
     setCameraPose(sceneConfig.bookmarks[0].position, sceneConfig.bookmarks[0].target, true);
   }
 
   applyFidelity();
-  updateHintLine();
+  ensurePracticalRoomLights();
 
   let frameCount = 0;
   let elapsed = 0;

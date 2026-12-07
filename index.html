@@ -5,18 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>apartment — benson perry</title>
   <meta name="description" content="interactive live 3d twin of my brooklyn apartment." />
-  <link rel="stylesheet" href="./style.css?v=live6" />
-  <script>
-    // Sync light/dark theme before first paint (matches bensonperry.com)
-    (function () {
-      const saved = localStorage.getItem('theme') || localStorage.getItem('benson-theme');
-      if (saved === 'light' || saved === 'dark') {
-        document.documentElement.setAttribute('data-theme', saved);
-      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-        document.documentElement.setAttribute('data-theme', 'light');
-      }
-    })();
-  </script>
+  <link rel="modulepreload" href="./vendor/playcanvas.mjs" />
+  <link rel="modulepreload" href="./vendor/meshopt_decoder.mjs" />
+  <link rel="stylesheet" href="./style.css?v=live7" />
 </head>
 <body>
   <div id="viewport-wrap">
@@ -45,9 +36,6 @@
         <h1 class="page-title"><span class="brand-full">apartment</span><span class="brand-short">apt</span></h1>
         <span id="presence-pill" class="presence-pill hidden" title="live pc status"></span>
       </div>
-      <p class="hint-line" id="hint-line">
-        click viewport to fly drone · wasd move · click switches/tv/site links · drag pillows · kick ball
-      </p>
     </header>
 
     <!-- Top-right pill controls -->
@@ -58,34 +46,11 @@
       <button id="fidelity-toggle" class="pill-btn" type="button" aria-expanded="false">
         menu
       </button>
-      <button id="theme-toggle" class="pill-btn" type="button" aria-label="toggle color theme">
-        light
-      </button>
     </div>
 
     <!-- Compact collapsible Menu drawer (bottom sheet on phones, top-right drawer on desktop) -->
-    <aside id="fidelity-panel" class="panel collapsed" aria-label="view and navigation controls">
+    <aside id="fidelity-panel" class="panel collapsed" aria-label="apartment controls">
       <div class="sheet-handle" aria-hidden="true"></div>
-      <div class="panel-section view-mode-section">
-        <div class="section-label">view mode</div>
-        <div class="preset-row" role="group" aria-label="scene representation">
-          <button class="seg-btn active" data-mode="sim" type="button">hybrid 4k</button>
-          <button class="seg-btn" data-mode="splat" type="button">splat</button>
-          <button class="seg-btn" data-mode="mesh" type="button">solid mesh</button>
-        </div>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-label">navigation &amp; room</div>
-        <div class="preset-row" role="group" aria-label="camera mode">
-          <button class="seg-btn active" data-nav="drone" type="button">drone fly</button>
-          <button class="seg-btn" data-nav="orbit" type="button">orbit</button>
-          <button class="seg-btn active" id="btn-collide" type="button" title="prevent flying through walls">walls on</button>
-        </div>
-        <div class="preset-row" style="margin-top:6px" role="group" aria-label="room actions">
-          <button class="seg-btn" id="btn-reset-room" type="button" title="reset pillows, ball, chair &amp; blinds">reset room</button>
-        </div>
-      </div>
 
       <div class="panel-section">
         <div class="section-label">lights, hue &amp; time</div>
@@ -110,11 +75,14 @@
           <button class="seg-btn" data-tod="dusk" type="button">dusk</button>
           <button class="seg-btn" data-tod="night" type="button">night</button>
         </div>
+        <div class="preset-row" style="margin-top:6px" role="group" aria-label="room actions">
+          <button class="seg-btn" id="btn-reset-room" type="button" title="reset pillows, ball, chair &amp; blinds">reset room</button>
+        </div>
       </div>
 
       <div class="panel-section panel-footer">
         <div id="stats-line" class="mono stats-line">-- fps · --</div>
-        <div class="shortcuts-note shortcuts-desktop">click/g grab · lmb throw · rmb drop · r reset · t tidbyt · f fan · m mirrors</div>
+        <div class="shortcuts-note shortcuts-desktop">click viewport to fly · wasd move · click switches/tv/blinds/links · g grab · lmb throw · rmb drop · r reset · t tidbyt · f fan · m mirrors</div>
         <div class="shortcuts-note shortcuts-touch">drag to look · pinch or hold ↑↓ to move · tap switches, tv, blinds &amp; ball</div>
       </div>
     </aside>
@@ -132,6 +100,6 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./viewer.js?v=live31"></script>
+  <script type="module" src="./viewer.js?v=live32"></script>
 </body>
 </html>
