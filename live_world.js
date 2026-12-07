@@ -1704,7 +1704,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
 
   const qp = new URLSearchParams(window.location.search);
   const bVar = qp.get('bensonVar');
-  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live35';
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live37';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -4700,14 +4700,59 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     { id: 'ceil_kitchen_ceil', label: 'click · toggle kitchen overhead light', posW: toW(-2.05, 2.75, -0.15), radius: 0.22, maxDist: 4.5 },
     { id: 'ceil_office', label: 'click · toggle office ceiling light', posW: toW(3.94, 1.24, 0.32), radius: 0.14, maxDist: 3.6 },
     { id: 'ceil_bedroom', label: 'click · toggle bedroom ceiling light', posW: toW(4.46, 1.24, 0.455), radius: 0.15, maxDist: 3.6 },
-    // Ceiling fan light globes (lower center) toggle that room's ceiling light; upper blades cycle fan speed!
-    { id: 'ceil_living', label: 'click · toggle living ceiling light', posW: toW(-4.75, 2.41, 0.20), radius: 0.22, maxDist: 5.0 },
-    { id: 'ceil_office', label: 'click · toggle office ceiling light', posW: toW(2.76, 2.41, -0.10), radius: 0.22, maxDist: 5.0 },
-    { id: 'ceil_bedroom', label: 'click · toggle bedroom ceiling light', posW: toW(6.20, 2.41, 0.25), radius: 0.22, maxDist: 5.0 },
-    { id: 'fan', label: 'click · cycle ceiling fans speed', posW: toW(-4.75, 2.60, 0.20), radius: 0.46, maxDist: 5.2 },
-    { id: 'fan', label: 'click · cycle ceiling fans speed', posW: toW(2.76, 2.60, -0.10), radius: 0.44, maxDist: 5.2 },
-    { id: 'fan', label: 'click · cycle ceiling fans speed', posW: toW(6.20, 2.60, 0.25), radius: 0.46, maxDist: 5.2 },
   ];
+
+  // Unified geometric ray picker for ALL 3 ceiling fan + light fixtures (Living, Office, Bedroom):
+  //   - Clicking anywhere on the 4 frosted light globes toggles that room's ceiling light
+  //   - Clicking anywhere on the 5 fan blades cycles that room's fan speed (off -> lazy -> breezy)
+  //   - Identical behavior in every room; zero need to hunt for tiny pull chains!
+  const ceilingFixtures = [
+    { room: 'living',  u: -4.75, w:  0.20, bladeR: 0.62, lightId: 'ceil_living',  fanId: 'fan_living',  name: 'living' },
+    { room: 'office',  u:  2.76, w: -0.10, bladeR: 0.54, lightId: 'ceil_office',  fanId: 'fan_office',  name: 'office' },
+    { room: 'bedroom', u:  6.20, w:  0.25, bladeR: 0.58, lightId: 'ceil_bedroom', fanId: 'fan_bedroom', name: 'bedroom' },
+  ];
+  function pickCeilingFixtureByRay(originW, dirW) {
+    if (!collisionGrid || !collisionGrid.R_w2l) return null;
+    const oL = [0, 0, 0], dL = [0, 0, 0];
+    toL(originW, oL);
+    toL(dirW, dL);
+    let best = null;
+    let bestT = Infinity;
+    for (const fx of ceilingFixtures) {
+      // 1) Test 4-globe light cluster (oblate ellipsoid centered at (u, 2.445, w), horiz r=0.22m, vert ry=0.095m)
+      const invRx = 1.0 / 0.22, invRy = 1.0 / 0.095;
+      const ex = (oL[0] - fx.u) * invRx, ey = (oL[1] - 2.445) * invRy, ez = (oL[2] - fx.w) * invRx;
+      const dx = dL[0] * invRx, dy = dL[1] * invRy, dz = dL[2] * invRx;
+      const A = dx * dx + dy * dy + dz * dz;
+      const B = 2.0 * (ex * dx + ey * dy + ez * dz);
+      const C = ex * ex + ey * ey + ez * ez - 1.0;
+      const disc = B * B - 4.0 * A * C;
+      if (disc >= 0 && A > 1e-8) {
+        const s = Math.sqrt(disc);
+        const t0 = (-B - s) / (2.0 * A);
+        const t1 = (-B + s) / (2.0 * A);
+        const tHit = t0 > 0.12 ? t0 : t1;
+        if (tHit > 0.12 && tHit < 6.0 && tHit < bestT) {
+          bestT = tHit;
+          best = { id: fx.lightId, dist: tHit, label: `click · toggle ${fx.name} ceiling light` };
+        }
+      }
+      // 2) Test horizontal fan blade plane at y = 2.556 (annulus r in [0.13, bladeR])
+      if (Math.abs(dL[1]) > 1e-4) {
+        const tPl = (2.556 - oL[1]) / dL[1];
+        if (tPl > 0.12 && tPl < 6.2 && tPl < bestT) {
+          const hu = oL[0] + dL[0] * tPl;
+          const hw = oL[2] + dL[2] * tPl;
+          const r = Math.hypot(hu - fx.u, hw - fx.w);
+          if (r >= 0.13 && r <= fx.bladeR) {
+            bestT = tPl;
+            best = { id: fx.fanId, dist: tPl, label: `click · cycle ${fx.name} fan speed` };
+          }
+        }
+      }
+    }
+    return best;
+  }
 
   const rayOrigin = new pc.Vec3();
   const rayTarget = new pc.Vec3();
@@ -4715,8 +4760,10 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   const toObj = new pc.Vec3();
 
   // Exact line-of-sight wall/door/cabinet occluders so switches, mirror LEDs, lamps, TV & pillows NEVER show through walls!
+  // Exclude overhead ceiling-fan AABBs (`b[1] >= 2.20 && dx >= 0.85 && dz >= 0.85`) so ceiling fans never block clicking their own blades/bulbs!
   const wallOccluders = ((collisionGrid && collisionGrid.boxes) || []).filter((b) => {
     const dx = b[3] - b[0], dy = b[4] - b[1], dz = b[5] - b[2];
+    if (b[1] >= 2.20 && b[4] <= 2.82 && dx >= 0.80 && dz >= 0.80) return false;
     return dy >= 0.32 && Math.max(dx, dy, dz) >= 0.42;
   });
   const tmpOccO = [0, 0, 0];
@@ -4794,6 +4841,16 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       bestT = chHit.dist;
       best = chHit;
     }
+    const fxHit = pickCeilingFixtureByRay(origin, dir);
+    if (fxHit && fxHit.dist < bestT && !isRayBlockedByWall(origin, dir, fxHit.dist)) {
+      bestT = fxHit.dist;
+      best = fxHit;
+    }
+    const doorHit = pickBathDoorByRay(origin, dir);
+    if (doorHit && doorHit.dist < bestT && !isRayBlockedByWall(origin, dir, doorHit.dist)) {
+      bestT = doorHit.dist;
+      best = doorHit;
+    }
     const blHit = pickBlindByRay(origin, dir);
     if (blHit && blHit.dist < bestT && !isRayBlockedByWall(origin, dir, blHit.dist)) {
       bestT = blHit.dist;
@@ -4858,7 +4915,23 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     }
     if (item.id === 'fan') {
       sound.playFoley('switch');
-      return `ceiling fan · ${cycleFan()}`;
+      return `ceiling fans · ${cycleFan()}`;
+    }
+    if (item.id === 'fan_living') {
+      sound.playFoley('switch');
+      return `living fan · ${cycleFan('living')}`;
+    }
+    if (item.id === 'fan_office') {
+      sound.playFoley('switch');
+      return `office fan · ${cycleFan('office')}`;
+    }
+    if (item.id === 'fan_bedroom') {
+      sound.playFoley('switch');
+      return `bedroom fan · ${cycleFan('bedroom')}`;
+    }
+    if (item.id === 'bath_door') {
+      sound.playFoley('switch');
+      return toggleBathDoor();
     }
     if (item.id === 'pillow') {
       return pillowSys.beginGrab(item);
@@ -4884,17 +4957,64 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     m: rootEntity.findByName('anim_sun_hand_m'),
     s: rootEntity.findByName('anim_sun_hand_s'),
   };
-  const fanNodes = [
-    rootEntity.findByName('anim_ceiling_fan'),
-    rootEntity.findByName('anim_ceiling_fan_s0'),
-    rootEntity.findByName('anim_ceiling_fan_s1'),
-    rootEntity.findByName('anim_office_fan'),
-    rootEntity.findByName('anim_office_fan_s0'),
-    rootEntity.findByName('anim_office_fan_s1'),
-    rootEntity.findByName('anim_bedroom_fan'),
-    rootEntity.findByName('anim_bedroom_fan_s0'),
-    rootEntity.findByName('anim_bedroom_fan_s1'),
-  ].filter(Boolean);
+  const fanNodeSpecs = [
+    ['living',  'anim_ceiling_fan'], ['living',  'anim_ceiling_fan_s0'], ['living',  'anim_ceiling_fan_s1'],
+    ['office',  'anim_office_fan'],  ['office',  'anim_office_fan_s0'],  ['office',  'anim_office_fan_s1'],
+    ['bedroom', 'anim_bedroom_fan'], ['bedroom', 'anim_bedroom_fan_s0'], ['bedroom', 'anim_bedroom_fan_s1'],
+  ];
+  const fanEntries = [];
+  for (const [room, name] of fanNodeSpecs) {
+    const ent = rootEntity.findByName(name);
+    if (ent) fanEntries.push({ room, ent });
+  }
+  const fanNodes = fanEntries.map((e) => e.ent);
+
+  // Interactive Hinged Bathroom Door (`anim_bath_door*`, hinged at U=-0.566, W=0.252, opens cleanly +82° inward!)
+  const bathDoorNodes = [];
+  for (const name of ['anim_bath_door', 'anim_bath_door_s0', 'anim_bath_door_s1', 'anim_bath_door_s2', 'anim_bath_door_s3']) {
+    const ent = rootEntity.findByName(name);
+    if (ent) bathDoorNodes.push(ent);
+  }
+  const bathDoorBases = bathDoorNodes.map((ent) => ({ ent, baseQ: ent.getLocalRotation().clone(), tmpQ: new pc.Quat(), outQ: new pc.Quat() }));
+  let bathDoorOpen = true;
+  let bathDoorAngle = 92.0;
+  let bathDoorTarget = 92.0;
+  function applyBathDoorRotation() {
+    for (const bd of bathDoorBases) {
+      bd.tmpQ.setFromEulerAngles(0, bathDoorAngle, 0);
+      bd.outQ.mul2(bd.baseQ, bd.tmpQ);
+      bd.ent.setLocalRotation(bd.outQ);
+    }
+  }
+  applyBathDoorRotation();
+  function toggleBathDoor() {
+    bathDoorOpen = !bathDoorOpen;
+    bathDoorTarget = bathDoorOpen ? 92.0 : 0.0;
+    return bathDoorOpen ? 'bathroom door · open' : 'bathroom door · closed';
+  }
+  function pickBathDoorByRay(originW, dirW) {
+    if (!bathDoorBases.length || !collisionGrid || !collisionGrid.R_w2l) return null;
+    const oL = [0, 0, 0], dL = [0, 0, 0];
+    toL(originW, oL);
+    toL(dirW, dL);
+    // Door hinge at (-0.566, 0, 0.252); door tangent along (cos a, -sin a), normal along (sin a, cos a)
+    const rad = bathDoorAngle * Math.PI / 180;
+    const tx = Math.cos(rad), tz = -Math.sin(rad);
+    const nx = Math.sin(rad), nz = Math.cos(rad);
+    const denom = dL[0] * nx + dL[2] * nz;
+    if (Math.abs(denom) < 1e-4) return null;
+    const px = -0.566 + 0.018 * nx, pz = 0.252 + 0.018 * nz;
+    const t = ((px - oL[0]) * nx + (pz - oL[2]) * nz) / denom;
+    if (t < 0.14 || t > 3.6) return null;
+    const hu = oL[0] + dL[0] * t;
+    const hy = oL[1] + dL[1] * t;
+    const hw = oL[2] + dL[2] * t;
+    const along = (hu - px) * tx + (hw - pz) * tz;
+    if (along >= 0.0 && along <= 0.58 && hy >= 0.02 && hy <= 2.07) {
+      return { id: 'bath_door', dist: t, label: bathDoorOpen ? 'click · close bathroom door' : 'click · open bathroom door' };
+    }
+    return null;
+  }
 
   const plants = [];
   const danglingCoats = [];
@@ -4966,7 +5086,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     m: sunHands.m ? captureBase(sunHands.m) : null,
     s: sunHands.s ? captureBase(sunHands.s) : null,
   };
-  const fanBases = fanNodes.map(captureBase);
+  const fanBases = fanEntries.map((e) => ({ ...captureBase(e.ent), room: e.room }));
   for (const fn of fanNodes) {
     const rcs = fn.render ? [fn.render] : fn.findComponents('render');
     for (const rc of rcs) {
@@ -4981,12 +5101,21 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       window.innerWidth <= 768
     )
   );
-  let fanAngle = 0;
+  const fanAngles = { living: 0, office: 0, bedroom: 0 };
+  const fanRoomSpeeds = { living: 1, office: 1, bedroom: 1 };
   let fanSpeedMode = 1;
   let lastFanShadowMs = 0;
   const tmpCamLocal = [0, 0, 0];
-  function cycleFan() {
+  function cycleFan(room = null) {
+    if (room && room in fanRoomSpeeds) {
+      fanRoomSpeeds[room] = (fanRoomSpeeds[room] + 1) % 3;
+      fanSpeedMode = Math.max(fanRoomSpeeds.living, fanRoomSpeeds.office, fanRoomSpeeds.bedroom);
+      return ['off', 'lazy', 'breezy'][fanRoomSpeeds[room]];
+    }
     fanSpeedMode = (fanSpeedMode + 1) % 3;
+    fanRoomSpeeds.living = fanSpeedMode;
+    fanRoomSpeeds.office = fanSpeedMode;
+    fanRoomSpeeds.bedroom = fanSpeedMode;
     return ['off', 'lazy', 'breezy'][fanSpeedMode];
   }
 
@@ -5355,26 +5484,43 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       }
     }
 
-    // F) Ceiling fan rotation + live spinning ceiling fan shadows!
-    if (fanBases.length > 0 && fanSpeedMode > 0) {
-      const degPerSec = fanSpeedMode === 1 ? 38.0 : 125.0;
-      fanAngle = (fanAngle + degPerSec * safeDt) % 360.0;
-      for (const fb of fanBases) {
-        fb.tmpQ.setFromEulerAngles(0, fanAngle, 0);
-        fb.outQ.mul2(fb.baseQ, fb.tmpQ);
-        fb.ent.setLocalRotation(fb.outQ);
+    // F) Per-room ceiling fan rotation + live spinning ceiling fan shadows + hinged bathroom door swing!
+    if (bathDoorBases.length > 0 && Math.abs(bathDoorTarget - bathDoorAngle) > 0.05) {
+      bathDoorAngle += (bathDoorTarget - bathDoorAngle) * Math.min(1, safeDt * 7.5);
+      if (Math.abs(bathDoorTarget - bathDoorAngle) <= 0.05) bathDoorAngle = bathDoorTarget;
+      applyBathDoorRotation();
+    }
+    if (fanBases.length > 0) {
+      let anySpinning = false;
+      let maxSpeed = 0;
+      for (const rk of ['living', 'office', 'bedroom']) {
+        const sp = fanRoomSpeeds[rk] || 0;
+        if (sp > 0) {
+          anySpinning = true;
+          if (sp > maxSpeed) maxSpeed = sp;
+          const degPerSec = sp === 1 ? 38.0 : 125.0;
+          fanAngles[rk] = (fanAngles[rk] + degPerSec * safeDt) % 360.0;
+        }
       }
-      // Dynamically refresh the active room ceiling light's shadow map so spinning blades cast live rotating shadows!
-      const shadowIntervalMs = isInAppGpu ? 90 : (isMobileGpu ? 65 : (fanSpeedMode === 2 ? 20 : 33));
-      if (practicalLightsRoot && cameraEntity && perfNow - lastFanShadowMs >= shadowIntervalMs) {
-        lastFanShadowMs = perfNow;
-        toL(cameraEntity.getPosition(), tmpCamLocal);
-        const cu = tmpCamLocal[0];
-        const activeFanLights = [];
-        if (cu < 0.8) activeFanLights.push('ceil-living');
-        if (cu >= 0.4 && cu < 4.9) activeFanLights.push('ceil-office');
-        if (cu >= 3.9) activeFanLights.push('ceil-bedroom');
-        if (activeFanLights.length > 0) refreshRoomShadows(activeFanLights);
+      if (anySpinning) {
+        for (const fb of fanBases) {
+          if ((fanRoomSpeeds[fb.room] || 0) <= 0) continue;
+          fb.tmpQ.setFromEulerAngles(0, fanAngles[fb.room], 0);
+          fb.outQ.mul2(fb.baseQ, fb.tmpQ);
+          fb.ent.setLocalRotation(fb.outQ);
+        }
+        // Dynamically refresh the active room ceiling light's shadow map when THAT room's fan is spinning!
+        const shadowIntervalMs = isInAppGpu ? 90 : (isMobileGpu ? 65 : (maxSpeed === 2 ? 20 : 33));
+        if (practicalLightsRoot && cameraEntity && perfNow - lastFanShadowMs >= shadowIntervalMs) {
+          lastFanShadowMs = perfNow;
+          toL(cameraEntity.getPosition(), tmpCamLocal);
+          const cu = tmpCamLocal[0];
+          const activeFanLights = [];
+          if (cu < 0.8 && fanRoomSpeeds.living > 0) activeFanLights.push('ceil-living');
+          if (cu >= 0.4 && cu < 4.9 && fanRoomSpeeds.office > 0) activeFanLights.push('ceil-office');
+          if (cu >= 3.9 && fanRoomSpeeds.bedroom > 0) activeFanLights.push('ceil-bedroom');
+          if (activeFanLights.length > 0) refreshRoomShadows(activeFanLights);
+        }
       }
     }
 
@@ -5793,6 +5939,10 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       sidewalkWalkers: sidewalkWalkers.count(),
       sunClockHands: Boolean(sunBase.h && sunBase.m && sunBase.s),
       fanSpeed: ['off', 'lazy', 'breezy'][fanSpeedMode],
+      fanRoomSpeeds: { ...fanRoomSpeeds },
+      ceilState: { ...ceilState },
+      bathDoorOpen,
+      bathDoorAngle: Math.round(bathDoorAngle),
       hueBarsOn,
       monitorsOn,
       hueMode: hueBarsOn ? 'on' : 'off',
