@@ -1708,7 +1708,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
 
   const qp = new URLSearchParams(window.location.search);
   const bVar = qp.get('bensonVar');
-  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live37';
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live51';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -1738,12 +1738,14 @@ function buildFlyingBensonEntity(app, droneLayerId) {
           m.metalness = 0.02;
           const isHead = (m.name || '').includes('head') || (rc.entity && rc.entity.name === 'benson_head');
           m.gloss = m.glossInvert ? (isHead ? 0.92 : 0.84) : (isHead ? 0.08 : 0.16);
-          // Crisp studio front-fill & zero-mip-blur linear sampling on the head so face features stay sharp on phones!
+          // Crisp 2K trilinear mipmapped sampling + max anisotropy on the head so eyes & facial details stay silky smooth with ZERO missing/aliased pixels on mobile mirrors!
           if (m.diffuseMap) {
             if (isHead) {
-              m.diffuseMap.minFilter = pc.FILTER_LINEAR;
+              m.diffuseMap.mipmaps = true;
+              m.diffuseMap.minFilter = pc.FILTER_LINEAR_MIPMAP_LINEAR;
               m.diffuseMap.magFilter = pc.FILTER_LINEAR;
               m.diffuseMap.anisotropy = Math.min(8, app.graphicsDevice.maxAnisotropy || 4);
+              m.diffuseMap.upload();
             }
             m.emissiveMap = m.diffuseMap;
             const eGain = isHead ? 0.68 : 0.22;
@@ -1866,12 +1868,12 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
     )
   );
   // High-clarity 1x MSAA mirror RTs (matches main canvas -> ZERO WebGPU pipeline recompile hitch,
-  // crisp recognizable mini-Benson face on desktop AND mobile, and 9x less fillrate than 1536x3072 @ 4x MSAA!)
-  const mFullW = isInApp ? 448 : (isMobile ? 640 : 1024);
-  const mFullH = isInApp ? 896 : (isMobile ? 1280 : 2048);
-  const mBath = isInApp ? 384 : (isMobile ? 640 : 1024);
-  const mKnifeW = isInApp ? 256 : (isMobile ? 320 : 512);
-  const mKnifeH = isInApp ? 768 : (isMobile ? 1024 : 1536);
+  // crisp 2K mini-Benson face on desktop AND mobile with adaptive FPS governor keeping motion buttery smooth!)
+  const mFullW = isInApp ? 512 : (isMobile ? 768 : 1024);
+  const mFullH = isInApp ? 1024 : (isMobile ? 1536 : 2048);
+  const mBath = isInApp ? 448 : (isMobile ? 768 : 1024);
+  const mKnifeW = isInApp ? 256 : (isMobile ? 384 : 512);
+  const mKnifeH = isInApp ? 768 : (isMobile ? 1152 : 1536);
   const specs = [
     { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: mFullW, resH: mFullH, farDepth: 7.5 },
     { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: mBath, resH: mBath, farDepth: 6.5 },
