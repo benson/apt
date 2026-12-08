@@ -1233,10 +1233,10 @@ async function setViewMode(mode) {
     const rawHybridUrl = useMobileAsset
       ? './assets/apartment_mobile.glb'
       : ((sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_desktop.glb');
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live43` : `${rawHybridUrl}?v=live43`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live48` : `${rawHybridUrl}?v=live48`;
     setLoading(true, 'loading apartment…', 22);
     try {
-      const fallbackBytes = useMobileAsset ? 7_008_316 : 12_651_368;
+      const fallbackBytes = useMobileAsset ? 7_021_000 : 12_651_368;
       await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity, null, (received, total) => {
         const denom = total > 0 && received <= total ? total : Math.max(received, fallbackBytes);
         const pct = Math.min(1, received / denom);
