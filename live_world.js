@@ -5989,8 +5989,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         if (!shadowInitDone.has(nm)) {
           shadowInitDone.add(nm);
           le.light.shadowResolution = isMobileGpu ? 128 : 256;
-          le.light.shadowBias = 0.09;
-          le.light.normalOffsetBias = 0.025;
+          le.light.shadowBias = isMobileGpu ? 0.15 : 0.11;
+          le.light.normalOffsetBias = isMobileGpu ? 0.045 : 0.032;
           le.light.shadowDistance = 7.0;
           le.light.castShadows = active;
           if (active) le.light.shadowUpdateMode = pc.SHADOWUPDATE_THISFRAME;

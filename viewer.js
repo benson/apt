@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live43';
+import { createLiveWorld } from './live_world.js?v=live44';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -1937,6 +1937,9 @@ async function init() {
     l.maxLightsPerCell = 24;
     l.shadowsEnabled = true;
     l.shadowAtlasResolution = mobile ? 1024 : 2048;
+    // Lock shadow atlas to permanent equal slots (2x2 = 4 mobile / 3x3 = 9 desktop) so PlayCanvas NEVER
+    // dynamically resizes/evicts shadow slots when panning or when mirrors render -> ZERO wall/shadow flashing!
+    l.atlasSplit = mobile ? [2] : [3];
     // Hardware bilinear PCF1 = 9x fewer shadow texture fetches/pixel than PCF3 with crisp soft shadows!
     if (typeof pc.SHADOW_PCF1 !== 'undefined') l.shadowType = pc.SHADOW_PCF1;
     l.cookiesEnabled = false;
@@ -1963,7 +1966,7 @@ async function init() {
   cameraEntity.addComponent('camera', {
     clearColor: getThemeClearColor(),
     fov: state.fov,
-    nearClip: 0.03,
+    nearClip: 0.08,
     farClip: 95,
   });
   app.root.addChild(cameraEntity);
