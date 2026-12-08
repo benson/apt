@@ -5009,7 +5009,32 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     return null;
   }
 
-  // Animated pivoted nodes: 3D Sun Clock hands, 14 Plants, Ceiling Fan
+  // Shared true-pivot reparent helper: restores exact physical hinges/shafts/headrails even after meshopt bbox recentering!
+  function reparentToAptPivot(nodes, pivName, pivU, pivY, pivW) {
+    if (!nodes || !nodes.length || !collisionGrid || !collisionGrid.R_l2w) return null;
+    const pivEnt = new pc.Entity(pivName);
+    pivEnt.setPosition(toW(pivU, pivY, pivW));
+    const R = collisionGrid.R_l2w;
+    const m4 = new pc.Mat4().set([
+      R[0][0], R[1][0], R[2][0], 0,
+      R[0][1], R[1][1], R[2][1], 0,
+      R[0][2], R[1][2], R[2][2], 0,
+      0, 0, 0, 1,
+    ]);
+    const pivBaseQ = new pc.Quat().setFromMat4(m4);
+    pivEnt.setRotation(pivBaseQ);
+    rootEntity.addChild(pivEnt);
+    for (const ent of nodes) {
+      const wp = ent.getPosition().clone();
+      const wr = ent.getRotation().clone();
+      ent.reparent(pivEnt);
+      ent.setPosition(wp);
+      ent.setRotation(wr);
+    }
+    return { ent: pivEnt, baseQ: pivBaseQ.clone(), tmpQ: new pc.Quat(), outQ: new pc.Quat() };
+  }
+
+  // Animated pivoted nodes: 3D Sun Clock hands, 14 Plants, 3 Ceiling Fans, Hinged Bathroom Door
   const sunHands = {
     h: rootEntity.findByName('anim_sun_hand_h'),
     m: rootEntity.findByName('anim_sun_hand_m'),
@@ -5027,37 +5052,15 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   }
   const fanNodes = fanEntries.map((e) => e.ent);
 
-  // Interactive Hinged Bathroom Door (`anim_bath_door*`, reparented onto true left-jamb hinge pivot at U=-0.566, W=0.252
-  // so meshopt's per-node bbox recentering NEVER spins the door around the middle of the doorway!)
+  // Interactive Hinged Bathroom Door (`anim_bath_door*`, reparented onto true left-jamb hinge pivot at U=-0.566, W=0.252)
   const bathDoorNodes = [];
   for (const name of ['anim_bath_door', 'anim_bath_door_s0', 'anim_bath_door_s1', 'anim_bath_door_s2', 'anim_bath_door_s3']) {
     const ent = rootEntity.findByName(name);
     if (ent) bathDoorNodes.push(ent);
   }
   const bathDoorBases = [];
-  if (bathDoorNodes.length > 0 && collisionGrid && collisionGrid.R_l2w) {
-    const pivEnt = new pc.Entity('bath-door-hinge-pivot');
-    const hpW = toW(-0.566, 0.0, 0.252);
-    pivEnt.setPosition(hpW);
-    const R = collisionGrid.R_l2w;
-    const m4 = new pc.Mat4().set([
-      R[0][0], R[1][0], R[2][0], 0,
-      R[0][1], R[1][1], R[2][1], 0,
-      R[0][2], R[1][2], R[2][2], 0,
-      0, 0, 0, 1,
-    ]);
-    const pivBaseQ = new pc.Quat().setFromMat4(m4);
-    pivEnt.setRotation(pivBaseQ);
-    rootEntity.addChild(pivEnt);
-    for (const ent of bathDoorNodes) {
-      const wp = ent.getPosition().clone();
-      const wr = ent.getRotation().clone();
-      ent.reparent(pivEnt);
-      ent.setPosition(wp);
-      ent.setRotation(wr);
-    }
-    bathDoorBases.push({ ent: pivEnt, baseQ: pivBaseQ.clone(), tmpQ: new pc.Quat(), outQ: new pc.Quat() });
-  }
+  const bathDoorPiv = reparentToAptPivot(bathDoorNodes, 'bath-door-hinge-pivot', -0.566, 0.0, 0.252);
+  if (bathDoorPiv) bathDoorBases.push(bathDoorPiv);
   let bathDoorOpen = true;
   let bathDoorAngle = 92.0;
   let bathDoorTarget = 92.0;
@@ -5165,11 +5168,16 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   walk(rootEntity);
 
   const sunBase = {
-    h: sunHands.h ? captureBase(sunHands.h) : null,
-    m: sunHands.m ? captureBase(sunHands.m) : null,
-    s: sunHands.s ? captureBase(sunHands.s) : null,
+    h: sunHands.h ? (reparentToAptPivot([sunHands.h], 'sun-hand-h-piv', 4.692, 2.26, 0.89) || captureBase(sunHands.h)) : null,
+    m: sunHands.m ? (reparentToAptPivot([sunHands.m], 'sun-hand-m-piv', 4.692, 2.26, 0.89) || captureBase(sunHands.m)) : null,
+    s: sunHands.s ? (reparentToAptPivot([sunHands.s], 'sun-hand-s-piv', 4.692, 2.26, 0.89) || captureBase(sunHands.s)) : null,
   };
-  const fanBases = fanEntries.map((e) => ({ ...captureBase(e.ent), room: e.room }));
+  const fanBases = [];
+  for (const [room, fu, fw] of [['living', -4.75, 0.20], ['office', 2.76, -0.10], ['bedroom', 6.20, 0.25]]) {
+    const rNodes = fanEntries.filter((e) => e.room === room).map((e) => e.ent);
+    const fp = reparentToAptPivot(rNodes, `fan-hub-piv-${room}`, fu, 2.556, fw);
+    if (fp) fanBases.push({ ...fp, room });
+  }
   // Exclude spinning fan blades from static room cubemap shadows (avoids 180 full-scene shadow passes/sec & frozen ghost blades!)
   // Instead, project crisp, soft 60 FPS rotating 5-blade shadows onto each ceiling using lightweight 2-triangle decals!
   for (const fn of fanNodes) {
@@ -5308,15 +5316,17 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   // Interactive Venetian Blinds on ALL 4 windows (`win0`, `win1`, `winE_N`, `winE_S`)
   // Pivot is at exact top under headrail -> scaling local Y between 0.06 (open) and 1.0 (closed) raises/lowers smoothly!
   const blindSpecs = [
-    { key: 'win0',   node: 'anim_blind_win0',   room: 'living',  u: -6.10, w0: -0.96, w1: -0.32, y0: 1.15, y1: 2.46, initDrop: 0.60, label: 'living north blinds' },
-    { key: 'win1',   node: 'anim_blind_win1',   room: 'living',  u: -6.10, w0:  0.53, w1:  1.23, y0: 0.88, y1: 2.46, initDrop: 0.06, label: 'living south blinds' },
-    { key: 'winE_N', node: 'anim_blind_winE_N', room: 'bedroom', u:  7.76, w0: -1.04, w1: -0.34, y0: 0.88, y1: 2.43, initDrop: 0.96, label: 'bedroom north blinds' },
-    { key: 'winE_S', node: 'anim_blind_winE_S', room: 'bedroom', u:  7.76, w0:  0.44, w1:  1.14, y0: 0.88, y1: 2.43, initDrop: 0.92, label: 'bedroom south blinds' },
+    { key: 'win0',   node: 'anim_blind_win0',   room: 'living',  u: -6.10, w0: -0.96, w1: -0.32, y0: 1.15, y1: 2.46, piv: [-6.19, 2.42, -0.64], initDrop: 0.60, label: 'living north blinds' },
+    { key: 'win1',   node: 'anim_blind_win1',   room: 'living',  u: -6.10, w0:  0.53, w1:  1.23, y0: 0.88, y1: 2.46, piv: [-6.19, 2.42,  0.88], initDrop: 0.06, label: 'living south blinds' },
+    { key: 'winE_N', node: 'anim_blind_winE_N', room: 'bedroom', u:  7.76, w0: -1.04, w1: -0.34, y0: 0.88, y1: 2.43, piv: [ 7.83, 2.39, -0.69], initDrop: 0.96, label: 'bedroom north blinds' },
+    { key: 'winE_S', node: 'anim_blind_winE_S', room: 'bedroom', u:  7.76, w0:  0.44, w1:  1.14, y0: 0.88, y1: 2.43, piv: [ 7.83, 2.39,  0.79], initDrop: 0.92, label: 'bedroom south blinds' },
   ];
   const blinds = [];
   for (const bs of blindSpecs) {
-    const ent = rootEntity.findByName(bs.node);
-    if (!ent) continue;
+    const rawEnt = rootEntity.findByName(bs.node);
+    if (!rawEnt) continue;
+    const bPiv = reparentToAptPivot([rawEnt], `blind-head-piv-${bs.key}`, bs.piv[0], bs.piv[1], bs.piv[2]);
+    const ent = bPiv ? bPiv.ent : rawEnt;
     ent.setLocalScale(1.0, bs.initDrop, 1.0);
     blinds.push({ ...bs, ent, curDrop: bs.initDrop, targetDrop: bs.initDrop });
   }
@@ -5354,9 +5364,14 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     return `${b.label} · ${willOpen ? 'opening' : 'closing'}`;
   }
 
-  // Interactive Rollable & Spinnable Office Desk Chair (`phys_chair_base` + `phys_chair_seat`)
-  const chairBaseEnt = rootEntity.findByName('phys_chair_base');
-  const chairSeatEnt = rootEntity.findByName('phys_chair_seat');
+  // Interactive Rollable & Spinnable Office Desk Chair (`phys_chair_base` + `phys_chair_seat`,
+  // reparented onto true floor hydraulic-shaft pivots at (3.14, 0, -0.18) so meshopt recentering NEVER drops it through the floor!)
+  const rawChairBase = rootEntity.findByName('phys_chair_base');
+  const rawChairSeat = rootEntity.findByName('phys_chair_seat');
+  const chairBasePiv = rawChairBase ? reparentToAptPivot([rawChairBase], 'chair-base-pivot', 3.14, 0.0, -0.18) : null;
+  const chairSeatPiv = rawChairSeat ? reparentToAptPivot([rawChairSeat], 'chair-seat-pivot', 3.14, 0.0, -0.18) : null;
+  const chairBaseEnt = chairBasePiv ? chairBasePiv.ent : rawChairBase;
+  const chairSeatEnt = chairSeatPiv ? chairSeatPiv.ent : rawChairSeat;
   const chairState = {
     exists: Boolean(chairBaseEnt && chairSeatEnt),
     u: 3.14, w: -0.18,
@@ -5365,8 +5380,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     baseYaw: 0,
     seatYaw: 0,
     seatSpinVel: 0,
-    baseQ0: chairBaseEnt ? chairBaseEnt.getLocalRotation().clone() : new pc.Quat(),
-    seatQ0: chairSeatEnt ? chairSeatEnt.getLocalRotation().clone() : new pc.Quat(),
+    baseQ0: chairBasePiv ? chairBasePiv.baseQ.clone() : (chairBaseEnt ? chairBaseEnt.getLocalRotation().clone() : new pc.Quat()),
+    seatQ0: chairSeatPiv ? chairSeatPiv.baseQ.clone() : (chairSeatEnt ? chairSeatEnt.getLocalRotation().clone() : new pc.Quat()),
     tmpQ: new pc.Quat(),
     outQ: new pc.Quat(),
     spinDir: 1,
@@ -5375,8 +5390,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   function syncChairTransforms() {
     if (!chairState.exists || !collisionGrid || !collisionGrid.R_l2w) return;
     const pW = mulMat3(collisionGrid.R_l2w, chairState.u, 0, chairState.w);
-    chairBaseEnt.setLocalPosition(pW.x, pW.y, pW.z);
-    chairSeatEnt.setLocalPosition(pW.x, pW.y, pW.z);
+    chairBaseEnt.setPosition(pW.x, pW.y, pW.z);
+    chairSeatEnt.setPosition(pW.x, pW.y, pW.z);
     chairState.tmpQ.setFromEulerAngles(0, chairState.baseYaw, 0);
     chairState.outQ.mul2(chairState.baseQ0, chairState.tmpQ);
     chairBaseEnt.setLocalRotation(chairState.outQ);

@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live45';
+import { createLiveWorld } from './live_world.js?v=live46';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -1563,6 +1563,15 @@ function bindInputEvents() {
   canvas.addEventListener('pointerup', endPointer);
   canvas.addEventListener('pointercancel', endPointer);
 
+  // Suppress iOS Safari double-tap magnifier loupe, long-press text callout, and pinch page zoom on mobile!
+  canvas.addEventListener('touchstart', (e) => { e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('touchmove', (e) => { e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('dblclick', (e) => { e.preventDefault(); });
+  canvas.addEventListener('selectstart', (e) => { e.preventDefault(); });
+  document.addEventListener('gesturestart', (e) => { e.preventDefault(); }, { passive: false });
+  document.addEventListener('gesturechange', (e) => { e.preventDefault(); }, { passive: false });
+  document.addEventListener('gestureend', (e) => { e.preventDefault(); }, { passive: false });
+
   canvas.addEventListener(
     'wheel',
     (e) => {
@@ -1702,6 +1711,7 @@ function bindUiControls() {
       if (state.touchThrust === dir) state.touchThrust = 0;
       btn.classList.remove('active');
     };
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); }, { passive: false });
     btn.addEventListener('pointerdown', startMove);
     btn.addEventListener('pointerup', stopMove);
     btn.addEventListener('pointercancel', stopMove);
