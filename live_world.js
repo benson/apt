@@ -1856,16 +1856,18 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
       window.innerWidth <= 768
     )
   );
-  // Crisp native-density mirror RTs with 1x MSAA (matches main canvas -> ZERO first-mirror WebGPU pipeline recompile hitch & 36x less fillrate!)
-  const mFullW = isInApp ? 224 : (isMobile ? 320 : 512);
-  const mFullH = isInApp ? 448 : (isMobile ? 640 : 1024);
-  const mBath = isInApp ? 224 : (isMobile ? 320 : 512);
-  const mKnifeW = isInApp ? 160 : (isMobile ? 224 : 320);
+  // High-clarity 1x MSAA mirror RTs (matches main canvas -> ZERO WebGPU pipeline recompile hitch,
+  // crisp recognizable mini-Benson face, and 9x less fillrate than 1536x3072 @ 4x MSAA!)
+  const mFullW = isInApp ? 448 : (isMobile ? 640 : 1024);
+  const mFullH = isInApp ? 896 : (isMobile ? 1280 : 2048);
+  const mBath = isInApp ? 384 : (isMobile ? 512 : 1024);
+  const mKnifeW = isInApp ? 256 : (isMobile ? 320 : 512);
+  const mKnifeH = isInApp ? 768 : (isMobile ? 1024 : 1536);
   const specs = [
-    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: mFullW, resH: mFullH, farClip: 6.5 },
-    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: mBath, resH: mBath, farClip: 3.5 },
-    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: mFullW, resH: mFullH, farClip: 9.0 },
-    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: mKnifeW, resH: mFullH, farClip: 6.5 },
+    { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: mFullW, resH: mFullH, farDepth: 7.5 },
+    { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: mBath, resH: mBath, farDepth: 6.5 },
+    { name: 'mat_mirror_bed', center: [4.674, 1.025, -0.370], normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0], w: 0.820, h: 2.010, flipU: true, resW: mFullW, resH: mFullH, farDepth: 10.5 },
+    { name: 'mat_mirror_knife', center: kCenter, normal: kNormal, right: kRight, up: kUp, w: 0.300, h: 1.350, flipU: false, resW: mKnifeW, resH: mKnifeH, farDepth: 7.5 },
   ];
 
   const worldLayer = app.scene.layers.getLayerByName('World');
@@ -1886,20 +1888,20 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
       mipmaps: false,
       minFilter: pc.FILTER_LINEAR,
       magFilter: pc.FILTER_LINEAR,
-      anisotropy: isMobile ? 1 : 2,
+      anisotropy: isMobile ? 2 : 4,
       addressU: pc.ADDRESS_CLAMP_TO_EDGE,
       addressV: pc.ADDRESS_CLAMP_TO_EDGE,
     });
     const rt = new pc.RenderTarget({ colorBuffer: colorBuf, depth: true, flipY: false, samples: msaaSamples });
 
     const camEnt = new pc.Entity(`cam-${sp.name}`);
-    const frustumState = { l: -0.5, r: 0.5, b: -0.5, t: 0.5, near: 0.1, far: sp.farClip };
+    const frustumState = { l: -0.5, r: 0.5, b: -0.5, t: 0.5, near: 0.1, far: sp.farDepth + 2.0 };
     camEnt.addComponent('camera', {
       clearColor: new pc.Color(0.38, 0.27, 0.18, 1),
       clearColorBuffer: true,
       clearDepthBuffer: true,
       nearClip: 0.02,
-      farClip: sp.farClip,
+      farClip: sp.farDepth + 2.0,
       priority: -1,
       frustumCulling: true,
       renderTarget: rt,
@@ -1936,7 +1938,7 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
     const camQuat = new pc.Quat().setFromMat4(rotMat);
 
     mirrors.push({
-      name: sp.name, mat, mi: miByName.get(sp.name), rt, camEnt, frustumState, farClip: sp.farClip,
+      name: sp.name, mat, mi: miByName.get(sp.name), rt, camEnt, frustumState, farDepth: sp.farDepth,
       centerW, normalW, camX, camY, camQuat, w: sp.w, h: sp.h, initialized: false, lastRenderMs: 0,
     });
   }
@@ -5484,7 +5486,9 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     m.frustumState.b = (cy - m.h * 0.5) * scale;
     m.frustumState.t = (cy + m.h * 0.5) * scale;
     m.frustumState.near = near;
-    m.frustumState.far = m.farClip || 8.0;
+    // Far clip MUST be measured beyond the mirror glass (`near + farDepth`), NEVER fixed from reflected eye!
+    // Otherwise stepping back into the hallway makes `far` clip the back wall to brown clearColor!
+    m.frustumState.far = near + (m.farDepth || 7.5);
     // Update official nearClip/farClip setters so PlayCanvas rebuilds projectionMatrix & oblique frustum culling planes!
     m.camEnt.camera.nearClip = near;
     m.camEnt.camera.farClip = m.frustumState.far;
@@ -6074,8 +6078,28 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           if (dist >= maxMirrorDist) continue;
           const dirToM = tmpToM.sub2(m.centerW, camPos).normalize();
           const lookDot = forward.dot(dirToM);
-          if (lookDot > 0.12 && !isRayBlockedByWall(camPos, dirToM, dist)) {
-            visible.push({ m, dist });
+          if (lookDot > 0.12) {
+            // Test center + left/right mirror edges so peeking past a doorframe (e.g. bathroom doorway) updates smoothly without snapping!
+            let unblocked = !isRayBlockedByWall(camPos, dirToM, dist);
+            if (!unblocked) {
+              const halfW = m.w * 0.36;
+              for (const sgn of [-1, 1]) {
+                tmpRef.set(
+                  m.centerW.x + m.camX.x * halfW * sgn - camPos.x,
+                  m.centerW.y + m.camX.y * halfW * sgn - camPos.y,
+                  m.centerW.z + m.camX.z * halfW * sgn - camPos.z
+                );
+                const dEdge = tmpRef.length();
+                if (dEdge > 0.05) {
+                  tmpRef.mulScalar(1 / dEdge);
+                  if (!isRayBlockedByWall(camPos, tmpRef, dEdge)) {
+                    unblocked = true;
+                    break;
+                  }
+                }
+              }
+            }
+            if (unblocked) visible.push({ m, dist });
           }
         }
         let activeName = null;
