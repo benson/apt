@@ -1867,11 +1867,11 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
   );
   // High-clarity 1x MSAA mirror RTs (matches main canvas -> ZERO WebGPU pipeline recompile hitch,
   // crisp recognizable mini-Benson face on desktop AND mobile, and 9x less fillrate than 1536x3072 @ 4x MSAA!)
-  const mFullW = isInApp ? 512 : (isMobile ? 768 : 1024);
-  const mFullH = isInApp ? 1024 : (isMobile ? 1536 : 2048);
-  const mBath = isInApp ? 448 : (isMobile ? 768 : 1024);
-  const mKnifeW = isInApp ? 256 : (isMobile ? 384 : 512);
-  const mKnifeH = isInApp ? 768 : (isMobile ? 1152 : 1536);
+  const mFullW = isInApp ? 448 : (isMobile ? 640 : 1024);
+  const mFullH = isInApp ? 896 : (isMobile ? 1280 : 2048);
+  const mBath = isInApp ? 384 : (isMobile ? 640 : 1024);
+  const mKnifeW = isInApp ? 256 : (isMobile ? 320 : 512);
+  const mKnifeH = isInApp ? 768 : (isMobile ? 1024 : 1536);
   const specs = [
     { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: mFullW, resH: mFullH, farDepth: 7.5 },
     { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: mBath, resH: mBath, farDepth: 6.5 },
@@ -5509,6 +5509,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
 
   let totalTime = 0;
   let flapPhase = 0;
+  let emaFrameMs = 16.7;
   const tmpDiff = new pc.Vec3();
   const tmpRef = new pc.Vec3();
   const tmpToM = new pc.Vec3();
@@ -5553,6 +5554,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
 
     const safeDt = Math.min(dt, 0.05);
     totalTime += safeDt;
+    emaFrameMs = emaFrameMs * 0.88 + Math.min(80.0, Math.max(4.0, dt * 1000.0)) * 0.12;
     const perfNow = performance.now();
     const wx = bensonSite.getWeather();
 
@@ -6153,8 +6155,24 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           visible.sort((a, b) => a.m.lastRenderMs - b.m.lastRenderMs);
           const pick = visible[0];
           const m = pick.m;
-          // Close up (< 2.2m) renders at smooth 30Hz desktop / 18Hz mobile; medium/far throttles gently -> halves GPU cost!
-          const mirrorMinMs = isInAppGpu ? 95 : (isMobileGpu ? (pick.dist < 2.2 ? 55 : 95) : (pick.dist < 2.2 ? 32 : (pick.dist < 4.5 ? 50 : 85)));
+          // Adaptive FPS-governed mirror refresh: runs silky 45-60Hz close-up / while moving when GPU has headroom,
+          // and automatically eases back on older phones if frame times climb > 28ms -> smooth reflections without tanking FPS!
+          const camMoving = Boolean(
+            (state && state.vel && state.vel.lengthSq() > 0.002) ||
+            Math.abs((state.targetYaw || 0) - (state.yaw || 0)) > 0.15 ||
+            Math.abs((state.targetPitch || 0) - (state.pitch || 0)) > 0.15
+          );
+          const closeOrMoving = pick.dist < 2.6 || camMoving;
+          let mirrorMinMs;
+          if (isInAppGpu) {
+            mirrorMinMs = emaFrameMs < 24 ? (closeOrMoving ? 32 : 55) : 75;
+          } else if (isMobileGpu) {
+            if (emaFrameMs < 22) mirrorMinMs = closeOrMoving ? 16 : 32;
+            else if (emaFrameMs < 30) mirrorMinMs = closeOrMoving ? 28 : 48;
+            else mirrorMinMs = closeOrMoving ? 48 : 75;
+          } else {
+            mirrorMinMs = closeOrMoving ? 16 : (pick.dist < 4.8 ? 32 : 55);
+          }
           if (!m.initialized || perfNow - m.lastRenderMs >= mirrorMinMs) {
             positionMirrorCamera(m, camPos);
             m.camEnt.camera.frustumCulling = mirrorSys.warmedUp;
@@ -6184,18 +6202,18 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       }
     }
 
-    // K) Tiny flying flapping mini-Benson avatar (only runs 8,889-vert CPU skinning + GPU upload when a mirror is actually rendering!)
+    // K) Tiny flying flapping mini-Benson avatar — always advance flapPhase in real time so arms never stutter in slow-mo,
+    //    and run vertex skinning in exact 1:1 lockstep with every rendered mirror frame!
+    const fwdSpeed = state.vel.dot(forward);
+    const sideSpeed = state.vel.dot(right);
+    const climbSpeed = Math.max(0, state.vel.y || 0);
+    const horizSpeed = Math.hypot(fwdSpeed, sideSpeed);
+    const effort = Math.min(1.0, horizSpeed * 0.42 + climbSpeed * 0.85);
+    const flapRadPerSec = 14.4 + effort * 11.8;
+    flapPhase = (flapPhase + flapRadPerSec * safeDt) % (Math.PI * 2);
+
     drone.root.enabled = mirrorRenderedThisFrame || drone.forcedFlapDeg !== null;
     if (drone.root.enabled) {
-      const fwdSpeed = state.vel.dot(forward);
-      const sideSpeed = state.vel.dot(right);
-      const climbSpeed = Math.max(0, state.vel.y || 0);
-      const horizSpeed = Math.hypot(fwdSpeed, sideSpeed);
-      const effort = Math.min(1.0, horizSpeed * 0.42 + climbSpeed * 0.85);
-
-      const flapRadPerSec = 14.4 + effort * 11.8;
-      flapPhase = (flapPhase + flapRadPerSec * safeDt) % (Math.PI * 2);
-
       const bobY = Math.sin(flapPhase - 1.15) * (0.0085 + effort * 0.005);
       drone.root.setPosition(camPos.x, camPos.y + bobY, camPos.z);
 
@@ -6208,7 +6226,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       const ampDeg = 27.0 + effort * 12.0;
       const flapDeg = drone.forcedFlapDeg !== null ? drone.forcedFlapDeg : (wave * ampDeg + 4.0);
       const sweepDeg = drone.forcedFlapDeg !== null ? 0.0 : (Math.cos(flapPhase) * (4.5 + effort * 3.0));
-      if (drone.skinBody && (drone.forcedFlapDeg !== null || perfNow - drone.skinBody.lastSkinMs >= (isMobileGpu ? 45 : 16))) {
+      if (drone.skinBody) {
         const sb = drone.skinBody;
         sb.lastSkinMs = perfNow;
         const flapRad = (flapDeg * Math.PI) / 180.0;
