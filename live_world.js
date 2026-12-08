@@ -4745,7 +4745,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     { id: 'vinyl', label: 'click · swap vinyl cover (spotify)', posW: toW(-4.18, 1.22, -0.88), radius: 0.20, maxDist: 3.8 },
     // Wall light switches (Living entry at shifted U=-2.85, Kitchen under-cabinet right of sink, Office, Bedroom around corner facing plant!)
     { id: 'ceil_living', label: 'click · toggle living ceiling light', posW: toW(-2.85, 1.24, 1.59), radius: 0.14, maxDist: 3.6 },
-    { id: 'ceil_kitchen_uc', label: 'click · toggle kitchen under-cabinet lights', posW: toW(-0.87, 1.24, 0.285), radius: 0.15, maxDist: 3.6 },
+    { id: 'ceil_kitchen_uc', label: 'click · toggle kitchen under-cabinet lights', posW: toW(-0.87, 1.24, 0.215), radius: 0.15, maxDist: 3.6 },
     { id: 'ceil_kitchen_ceil', label: 'click · toggle kitchen overhead light', posW: toW(-2.05, 2.75, -0.15), radius: 0.22, maxDist: 4.5 },
     { id: 'ceil_office', label: 'click · toggle office ceiling light', posW: toW(3.94, 1.24, 0.32), radius: 0.14, maxDist: 3.6 },
     { id: 'ceil_bedroom', label: 'click · toggle bedroom ceiling light', posW: toW(4.46, 1.24, 0.455), radius: 0.15, maxDist: 3.6 },
@@ -5961,18 +5961,15 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         }
       }
 
-      // 6) Local camera-room IBL & minimal dark-floor ambient
+      // 6) Camera-independent apartment IBL & minimal dark-floor ambient (computed purely from 6-room radiosity average -> ZERO threshold/doorway brightness jumps!)
       if (app && app.scene) {
-        let localLum = roomBounceLum.living;
-        if (cu >= -0.7 && cu <= 1.4 && cw < 0.25) localLum = roomBounceLum.bath;
-        else if (cu < -2.9) localLum = roomBounceLum.living;
-        else if (cu < -0.8) localLum = roomBounceLum.kitchen;
-        else if (cu < 1.5) localLum = roomBounceLum.hallway;
-        else if (cu < 4.1) localLum = roomBounceLum.office;
-        else localLum = roomBounceLum.bedroom;
-        const skyTgt = Math.min(0.28, 0.025 + localLum * 0.42);
-        app.scene.skyboxIntensity += (skyTgt - app.scene.skyboxIntensity) * 0.35;
-        const ambFloor = 0.012 + localLum * 0.045;
+        const avgLum = (
+          roomBounceLum.living + roomBounceLum.kitchen + roomBounceLum.hallway +
+          roomBounceLum.bath + roomBounceLum.office + roomBounceLum.bedroom
+        ) / 6.0;
+        const skyTgt = Math.min(0.26, 0.025 + avgLum * 0.40);
+        app.scene.skyboxIntensity += (skyTgt - app.scene.skyboxIntensity) * 0.25;
+        const ambFloor = 0.012 + avgLum * 0.042;
         app.scene.ambientLight.set(ambFloor, ambFloor * 1.01, ambFloor * 1.05);
       }
 
@@ -6068,7 +6065,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         mirrorSys.activeMirrorName = null;
       } else {
         const visible = [];
-        const maxMirrorDist = isInAppGpu ? 4.0 : (isMobileGpu ? 4.8 : 6.8);
+        const maxMirrorDist = isInAppGpu ? 5.5 : (isMobileGpu ? 7.0 : 9.0);
         for (const m of mirrorSys.mirrors) {
           m.camEnt.enabled = false;
           tmpDiff.sub2(camPos, m.centerW);
@@ -6078,7 +6075,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           if (dist >= maxMirrorDist) continue;
           const dirToM = tmpToM.sub2(m.centerW, camPos).normalize();
           const lookDot = forward.dot(dirToM);
-          if (lookDot > 0.12) {
+          if (lookDot > -0.15) {
             // Test center + left/right mirror edges so peeking past a doorframe (e.g. bathroom doorway) updates smoothly without snapping!
             let unblocked = !isRayBlockedByWall(camPos, dirToM, dist);
             if (!unblocked) {

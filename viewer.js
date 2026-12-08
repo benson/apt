@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live42';
+import { createLiveWorld } from './live_world.js?v=live43';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -21,7 +21,6 @@ const els = {
   fidelityToggle: document.getElementById('fidelity-toggle'),
   fidelityPanel: document.getElementById('fidelity-panel'),
   themeToggle: document.getElementById('theme-toggle'),
-  presencePill: document.getElementById('presence-pill'),
   reticle: document.getElementById('reticle'),
   interactPrompt: document.getElementById('interact-prompt'),
   statsLine: document.getElementById('stats-line'),
@@ -187,29 +186,6 @@ function applyFidelity() {
   }
 }
 
-function updatePresencePill(p) {
-  if (!els.presencePill) return;
-  if (!p) {
-    els.presencePill.classList.add('hidden');
-    return;
-  }
-  const active = Boolean(p.active);
-  const appName = p.app || (active ? 'desk' : 'away');
-  let label = 'away';
-  els.presencePill.classList.remove('hidden', 'is-online', 'is-league', 'is-spotify');
-  if (active && appName === 'league') {
-    label = 'playing league';
-    els.presencePill.classList.add('is-league');
-  } else if (active && appName === 'spotify') {
-    label = 'listening';
-    els.presencePill.classList.add('is-spotify');
-  } else if (active) {
-    label = 'at desk';
-    els.presencePill.classList.add('is-online');
-  }
-  els.presencePill.innerHTML = `<span class="presence-dot" aria-hidden="true"></span><span class="presence-text">${label}</span>`;
-}
-
 function setInteractPrompt(item) {
   if (!els.interactPrompt) return;
   if (item && item.label) {
@@ -241,7 +217,7 @@ function setNavMode(mode) {
 
 async function loadCollisionGrid(url) {
   try {
-    const bust = url.includes('?') ? `${url}&v=live31` : `${url}?v=live31`;
+    const bust = url.includes('?') ? `${url}&v=live43` : `${url}?v=live43`;
     const res = await fetch(bust, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
@@ -976,7 +952,6 @@ async function fetchTidbytLiveFrame() {
 
     if (data.presence) {
       lastPresence = data.presence;
-      updatePresencePill(lastPresence);
       if (liveWorld) liveWorld.setPresence(lastPresence);
     }
 
@@ -1257,7 +1232,7 @@ async function setViewMode(mode) {
     const rawHybridUrl = useMobileAsset
       ? './assets/apartment_mobile.glb'
       : ((sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_desktop.glb');
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live42` : `${rawHybridUrl}?v=live42`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live43` : `${rawHybridUrl}?v=live43`;
     setLoading(true, 'loading apartment…', 22);
     try {
       await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity, null, (received, total) => {
@@ -1955,10 +1930,11 @@ async function init() {
   app = new pc.Application(els.canvas, { graphicsDevice });
   // Tune PlayCanvas Clustered Lighting for zero-pop GPU spatial light culling & lean shadow atlas (desktop + mobile!)
   // Apartment spans ~15m along World X and ~3m along World Z, so fine X subdivision isolates rooms cleanly!
+  // maxLightsPerCell = 24 guarantees NO cluster cell can EVER overflow and drop/flicker lights as camera pans!
   if (app.scene && app.scene.lighting) {
     const l = app.scene.lighting;
     l.cells = mobile ? new pc.Vec3(16, 3, 6) : new pc.Vec3(20, 4, 8);
-    l.maxLightsPerCell = isInAppBrowser ? 6 : (mobile ? 7 : 10);
+    l.maxLightsPerCell = 24;
     l.shadowsEnabled = true;
     l.shadowAtlasResolution = mobile ? 1024 : 2048;
     // Hardware bilinear PCF1 = 9x fewer shadow texture fetches/pixel than PCF3 with crisp soft shadows!
@@ -1988,7 +1964,7 @@ async function init() {
     clearColor: getThemeClearColor(),
     fov: state.fov,
     nearClip: 0.03,
-    farClip: 250,
+    farClip: 95,
   });
   app.root.addChild(cameraEntity);
 
