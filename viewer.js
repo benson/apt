@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live44';
+import { createLiveWorld } from './live_world.js?v=live45';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -51,7 +51,7 @@ const state = {
   wallCollision: true,
   navMode: 'drone', // 'drone' | 'orbit'
   moveSpeed: 1.0,
-  dpr: isInAppBrowser ? 1.0 : (isMobileViewport() ? Math.min(window.devicePixelRatio || 1, 1.25) : 1.35),
+  dpr: isInAppBrowser ? 1.0 : (isMobileViewport() ? Math.min(window.devicePixelRatio || 1, 1.55) : 1.35),
   lodScale: 1.8,
   fov: getResponsiveFov(),
   budget: 2_000_000,

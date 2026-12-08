@@ -1714,6 +1714,10 @@ function buildFlyingBensonEntity(app, droneLayerId) {
     try {
       const ent = asset.resource.instantiateRenderEntity();
       ent.name = 'flying-benson-model';
+      const uaB = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+      const isMobB = /iPhone|iPad|iPod|Android|Mobile/i.test(uaB) || ((typeof window !== 'undefined') && window.innerWidth <= 768);
+      const bScale = isMobB ? 1.28 : 1.12;
+      ent.setLocalScale(bScale, bScale, bScale);
       bodyRoot.addChild(ent);
 
       const seenMats = new Set();
@@ -1732,12 +1736,17 @@ function buildFlyingBensonEntity(app, droneLayerId) {
           seenMats.add(m);
           m.cull = pc.CULLFACE_NONE;
           m.metalness = 0.02;
-          m.gloss = m.glossInvert ? 0.84 : 0.16;
-          // Crisp studio front-fill on the head so eyes & catchlights stay bright and unshadowed in every mirror!
+          const isHead = (m.name || '').includes('head') || (rc.entity && rc.entity.name === 'benson_head');
+          m.gloss = m.glossInvert ? (isHead ? 0.92 : 0.84) : (isHead ? 0.08 : 0.16);
+          // Crisp studio front-fill & zero-mip-blur linear sampling on the head so face features stay sharp on phones!
           if (m.diffuseMap) {
+            if (isHead) {
+              m.diffuseMap.minFilter = pc.FILTER_LINEAR;
+              m.diffuseMap.magFilter = pc.FILTER_LINEAR;
+              m.diffuseMap.anisotropy = Math.min(8, app.graphicsDevice.maxAnisotropy || 4);
+            }
             m.emissiveMap = m.diffuseMap;
-            const isHead = (m.name || '').includes('head') || (rc.entity && rc.entity.name === 'benson_head');
-            const eGain = isHead ? 0.56 : 0.20;
+            const eGain = isHead ? 0.68 : 0.22;
             m.emissive.set(eGain, eGain, eGain);
           }
           m.update();
@@ -1857,12 +1866,12 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
     )
   );
   // High-clarity 1x MSAA mirror RTs (matches main canvas -> ZERO WebGPU pipeline recompile hitch,
-  // crisp recognizable mini-Benson face, and 9x less fillrate than 1536x3072 @ 4x MSAA!)
-  const mFullW = isInApp ? 448 : (isMobile ? 640 : 1024);
-  const mFullH = isInApp ? 896 : (isMobile ? 1280 : 2048);
-  const mBath = isInApp ? 384 : (isMobile ? 512 : 1024);
-  const mKnifeW = isInApp ? 256 : (isMobile ? 320 : 512);
-  const mKnifeH = isInApp ? 768 : (isMobile ? 1024 : 1536);
+  // crisp recognizable mini-Benson face on desktop AND mobile, and 9x less fillrate than 1536x3072 @ 4x MSAA!)
+  const mFullW = isInApp ? 512 : (isMobile ? 768 : 1024);
+  const mFullH = isInApp ? 1024 : (isMobile ? 1536 : 2048);
+  const mBath = isInApp ? 448 : (isMobile ? 768 : 1024);
+  const mKnifeW = isInApp ? 256 : (isMobile ? 384 : 512);
+  const mKnifeH = isInApp ? 768 : (isMobile ? 1152 : 1536);
   const specs = [
     { name: 'mat_mirror_hall', center: [0.690, 1.110, 0.340], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.990, h: 1.990, flipU: true, resW: mFullW, resH: mFullH, farDepth: 7.5 },
     { name: 'mat_mirror_bath', center: [0.270, 1.600, -1.132], normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], w: 0.656, h: 0.736, flipU: true, resW: mBath, resH: mBath, farDepth: 6.5 },
@@ -5018,13 +5027,37 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   }
   const fanNodes = fanEntries.map((e) => e.ent);
 
-  // Interactive Hinged Bathroom Door (`anim_bath_door*`, hinged at U=-0.566, W=0.252, opens cleanly +82° inward!)
+  // Interactive Hinged Bathroom Door (`anim_bath_door*`, reparented onto true left-jamb hinge pivot at U=-0.566, W=0.252
+  // so meshopt's per-node bbox recentering NEVER spins the door around the middle of the doorway!)
   const bathDoorNodes = [];
   for (const name of ['anim_bath_door', 'anim_bath_door_s0', 'anim_bath_door_s1', 'anim_bath_door_s2', 'anim_bath_door_s3']) {
     const ent = rootEntity.findByName(name);
     if (ent) bathDoorNodes.push(ent);
   }
-  const bathDoorBases = bathDoorNodes.map((ent) => ({ ent, baseQ: ent.getLocalRotation().clone(), tmpQ: new pc.Quat(), outQ: new pc.Quat() }));
+  const bathDoorBases = [];
+  if (bathDoorNodes.length > 0 && collisionGrid && collisionGrid.R_l2w) {
+    const pivEnt = new pc.Entity('bath-door-hinge-pivot');
+    const hpW = toW(-0.566, 0.0, 0.252);
+    pivEnt.setPosition(hpW);
+    const R = collisionGrid.R_l2w;
+    const m4 = new pc.Mat4().set([
+      R[0][0], R[1][0], R[2][0], 0,
+      R[0][1], R[1][1], R[2][1], 0,
+      R[0][2], R[1][2], R[2][2], 0,
+      0, 0, 0, 1,
+    ]);
+    const pivBaseQ = new pc.Quat().setFromMat4(m4);
+    pivEnt.setRotation(pivBaseQ);
+    rootEntity.addChild(pivEnt);
+    for (const ent of bathDoorNodes) {
+      const wp = ent.getPosition().clone();
+      const wr = ent.getRotation().clone();
+      ent.reparent(pivEnt);
+      ent.setPosition(wp);
+      ent.setRotation(wr);
+    }
+    bathDoorBases.push({ ent: pivEnt, baseQ: pivBaseQ.clone(), tmpQ: new pc.Quat(), outQ: new pc.Quat() });
+  }
   let bathDoorOpen = true;
   let bathDoorAngle = 92.0;
   let bathDoorTarget = 92.0;
