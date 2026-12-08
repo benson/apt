@@ -482,7 +482,8 @@ async function loadGlbIntoEntity(url, name, parent, transform = null, onProgress
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const total = Number(res.headers.get('content-length')) || 0;
+      const enc = (res.headers.get('content-encoding') || '').toLowerCase();
+      const total = enc && enc !== 'identity' ? 0 : (Number(res.headers.get('content-length')) || 0);
       if (res.body && typeof res.body.getReader === 'function') {
         const reader = res.body.getReader();
         const chunks = [];
@@ -1235,15 +1236,13 @@ async function setViewMode(mode) {
     const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live43` : `${rawHybridUrl}?v=live43`;
     setLoading(true, 'loading apartment…', 22);
     try {
+      const fallbackBytes = useMobileAsset ? 7_008_316 : 12_651_368;
       await loadGlbIntoEntity(hybridUrl, 'apartment-hybrid-4k', simRootEntity, null, (received, total) => {
-        const mb = (received / 1e6).toFixed(1);
-        if (total > 0) {
-          const pct = Math.min(1, received / total);
-          const totMb = (total / 1e6).toFixed(1);
-          setLoading(true, `downloading… ${mb} / ${totMb} mb`, 22 + Math.round(pct * 64));
-        } else {
-          setLoading(true, `downloading… ${mb} mb`, 58);
-        }
+        const denom = total > 0 && received <= total ? total : Math.max(received, fallbackBytes);
+        const pct = Math.min(1, received / denom);
+        const mb = (Math.min(received, denom) / 1e6).toFixed(1);
+        const totMb = (denom / 1e6).toFixed(1);
+        setLoading(true, `downloading… ${mb} / ${totMb} mb`, 22 + Math.round(pct * 64));
       });
       setLoading(true, 'building scene…', 90);
       initLiveClocks(simRootEntity);
