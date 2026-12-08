@@ -1708,7 +1708,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
 
   const qp = new URLSearchParams(window.location.search);
   const bVar = qp.get('bensonVar');
-  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live51';
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live52';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -1741,11 +1741,9 @@ function buildFlyingBensonEntity(app, droneLayerId) {
           // Crisp 2K trilinear mipmapped sampling + max anisotropy on the head so eyes & facial details stay silky smooth with ZERO missing/aliased pixels on mobile mirrors!
           if (m.diffuseMap) {
             if (isHead) {
-              m.diffuseMap.mipmaps = true;
               m.diffuseMap.minFilter = pc.FILTER_LINEAR_MIPMAP_LINEAR;
               m.diffuseMap.magFilter = pc.FILTER_LINEAR;
               m.diffuseMap.anisotropy = Math.min(8, app.graphicsDevice.maxAnisotropy || 4);
-              m.diffuseMap.upload();
             }
             m.emissiveMap = m.diffuseMap;
             const eGain = isHead ? 0.68 : 0.22;
@@ -1757,11 +1755,11 @@ function buildFlyingBensonEntity(app, droneLayerId) {
 
       // Build smooth C1 continuous shoulder skinning on the single unbroken body mesh (ZERO cuts, ZERO spikes, ZERO gaps!)
       if (bodyMesh) {
-        const posArr = [];
-        const vc = bodyMesh.getPositions(posArr);
-        if (vc > 0 && posArr.length >= 9) {
-          const restPos = new Float32Array(posArr);
-          const curPos = new Float32Array(posArr);
+        const prep = prepareDeformableMesh(bodyMesh);
+        if (prep && prep.vCount >= 3) {
+          const vc = prep.vCount;
+          const restPos = prep.restPos;
+          const curPos = prep.curPos;
           const px = 0.03985;
           const py = 0.0188;
           const pz = -0.03831;
@@ -1960,6 +1958,132 @@ function buildPlanarMirrors(app, rootEntity, collisionGrid, droneLayerId, mirror
 // =============================================================================
 // 6b. REAL-TIME SOFT-BODY PHYSICS (Pillows, Blankets, Mattress & Couch Cushions)
 // =============================================================================
+function normDivisorForType(dataType, normalize) {
+  if (!normalize) return 1.0;
+  if (dataType === pc.TYPE_INT16) return 32767.0;
+  if (dataType === pc.TYPE_UINT16) return 65535.0;
+  if (dataType === pc.TYPE_INT8) return 127.0;
+  if (dataType === pc.TYPE_UINT8) return 255.0;
+  return 1.0;
+}
+
+// Safely prepare any GLB / meshopt-quantized mesh for real-time CPU vertex deformation on BOTH WebGPU & WebGL2.
+// De-quantizes INT16x4 POSITION/NORMAL once into FLOAT32x3 while preserving 100% of TEXCOORD0/COLOR/indices,
+// preventing PlayCanvas mesh.update() from ever destroying vertexBuffer and stripping TEXCOORD0 on WebGPU!
+function prepareDeformableMesh(mesh) {
+  const vb = mesh && mesh.vertexBuffer;
+  if (!vb || !vb.format || !vb.format.elements) return null;
+  const numV = vb.numVertices;
+  if (!numV) return null;
+  const els = vb.format.elements;
+  const posEl = els.find((e) => e.name === pc.SEMANTIC_POSITION);
+  if (!posEl) return null;
+  const normEl = els.find((e) => e.name === pc.SEMANTIC_NORMAL);
+
+  const needsConvert = (
+    posEl.dataType !== pc.TYPE_FLOAT32 ||
+    posEl.numComponents !== 3 ||
+    (normEl && (normEl.dataType !== pc.TYPE_FLOAT32 || normEl.numComponents !== 3))
+  );
+
+  const readIt = new pc.VertexIterator(vb);
+  const rawByName = new Map();
+  for (const el of els) {
+    const arr = [];
+    readIt.readData(el.name, arr);
+    rawByName.set(el.name, arr);
+  }
+  readIt.end();
+
+  const rawPos = rawByName.get(pc.SEMANTIC_POSITION);
+  const pComp = posEl.numComponents;
+  const pDiv = normDivisorForType(posEl.dataType, posEl.normalize);
+  const restPos = new Float32Array(numV * 3);
+  for (let i = 0; i < numV; i++) {
+    const o = i * pComp;
+    let x = rawPos[o] / pDiv;
+    let y = rawPos[o + 1] / pDiv;
+    let z = rawPos[o + 2] / pDiv;
+    if (posEl.normalize && posEl.dataType === pc.TYPE_INT16) {
+      if (x < -1) x = -1;
+      if (y < -1) y = -1;
+      if (z < -1) z = -1;
+    }
+    restPos[i * 3] = x;
+    restPos[i * 3 + 1] = y;
+    restPos[i * 3 + 2] = z;
+  }
+
+  let restNorm = null;
+  if (normEl) {
+    const rawN = rawByName.get(pc.SEMANTIC_NORMAL);
+    const nComp = normEl.numComponents;
+    const nDiv = normDivisorForType(normEl.dataType, normEl.normalize);
+    restNorm = new Float32Array(numV * 3);
+    for (let i = 0; i < numV; i++) {
+      const o = i * nComp;
+      restNorm[i * 3] = rawN[o] / nDiv;
+      restNorm[i * 3 + 1] = rawN[o + 1] / nDiv;
+      restNorm[i * 3 + 2] = rawN[o + 2] / nDiv;
+    }
+  }
+
+  if (needsConvert) {
+    const desc = els.map((el) => {
+      if (el.name === pc.SEMANTIC_POSITION || el.name === pc.SEMANTIC_NORMAL) {
+        return { semantic: el.name, components: 3, type: pc.TYPE_FLOAT32, normalize: false, asInt: false };
+      }
+      return {
+        semantic: el.name,
+        components: el.numComponents,
+        type: el.dataType,
+        normalize: Boolean(el.normalize),
+        asInt: Boolean(el.asInt),
+      };
+    });
+    const newFmt = new pc.VertexFormat(mesh.device, desc, numV);
+    const newVb = new pc.VertexBuffer(mesh.device, newFmt, numV, { usage: pc.BUFFER_DYNAMIC });
+    const writeIt = new pc.VertexIterator(newVb);
+    for (const el of els) {
+      if (el.name === pc.SEMANTIC_POSITION) {
+        writeIt.writeData(pc.SEMANTIC_POSITION, restPos, numV);
+      } else if (el.name === pc.SEMANTIC_NORMAL && restNorm) {
+        writeIt.writeData(pc.SEMANTIC_NORMAL, restNorm, numV);
+      } else {
+        writeIt.writeData(el.name, rawByName.get(el.name), numV);
+      }
+    }
+    writeIt.end();
+    vb.destroy();
+    mesh.vertexBuffer = newVb;
+    mesh._geometryData = null;
+    if (typeof mesh.updateRenderStates === 'function') mesh.updateRenderStates();
+  }
+
+  const idxArr = [];
+  if (typeof mesh.getIndices === 'function') mesh.getIndices(idxArr);
+  return {
+    vCount: numV,
+    restPos,
+    curPos: new Float32Array(restPos),
+    restNorm: restNorm || new Float32Array(0),
+    hasNormals: Boolean(normEl),
+    indices: idxArr.length >= 3 ? new Uint32Array(idxArr) : null,
+  };
+}
+
+function writeDeformableMesh(mesh, positions, normals = null) {
+  const vb = mesh && mesh.vertexBuffer;
+  if (!vb) return;
+  const numV = vb.numVertices;
+  const it = new pc.VertexIterator(vb);
+  it.writeData(pc.SEMANTIC_POSITION, positions, numV);
+  if (normals && normals.length === numV * 3 && it.element[pc.SEMANTIC_NORMAL]) {
+    it.writeData(pc.SEMANTIC_NORMAL, normals, numV);
+  }
+  it.end();
+}
+
 function createSoftBodySystem(rootEntity, sound) {
   const bodies = [];
   const tmpLocalO = new pc.Vec3();
@@ -1995,19 +2119,13 @@ function createSoftBodySystem(rootEntity, sound) {
     for (const rc of rcs) {
       for (const mi of rc.meshInstances || []) {
         const mesh = mi.mesh;
-        if (!mesh || typeof mesh.getPositions !== 'function') continue;
-        const posArr = [];
-        const normArr = [];
-        const idxArr = [];
-        const vCount = mesh.getPositions(posArr);
-        if (!vCount || posArr.length < 9) continue;
-        mesh.getNormals(normArr);
-        mesh.getIndices(idxArr);
+        const prep = prepareDeformableMesh(mesh);
+        if (!prep || prep.vCount < 3) continue;
 
-        const restPos = new Float32Array(posArr);
-        const curPos = new Float32Array(posArr);
-        const restNorm = normArr.length === posArr.length ? new Float32Array(normArr) : new Float32Array(posArr.length);
-        const indices = idxArr.length >= 3 ? new Uint32Array(idxArr) : null;
+        const restPos = prep.restPos;
+        const curPos = prep.curPos;
+        const restNorm = prep.restNorm.length === restPos.length ? prep.restNorm : new Float32Array(restPos.length);
+        const indices = prep.indices;
 
         let minX = Infinity, minY = Infinity, minZ = Infinity;
         let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -2177,12 +2295,10 @@ function createSoftBodySystem(rootEntity, sound) {
       cur[i + 1] = y;
       cur[i + 2] = z;
     }
-    b.mesh.setPositions(cur);
-    if (b.indices && typeof pc.calculateNormals === 'function') {
-      const norms = pc.calculateNormals(cur, b.indices);
-      b.mesh.setNormals(norms);
-    }
-    b.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+    const norms = (b.indices && typeof pc.calculateNormals === 'function')
+      ? pc.calculateNormals(cur, b.indices)
+      : null;
+    writeDeformableMesh(b.mesh, cur, norms);
   }
 
   function update(dt, camPosW, externalWeightsW = null) {
@@ -2274,9 +2390,7 @@ function createSoftBodySystem(rootEntity, sound) {
       } else if (b.dirty) {
         // Restore exact clean rest geometry once fully decompressed & sleep at 0% CPU!
         b.curPos.set(b.restPos);
-        b.mesh.setPositions(b.curPos);
-        if (b.restNorm.length === b.curPos.length) b.mesh.setNormals(b.restNorm);
-        b.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+        writeDeformableMesh(b.mesh, b.curPos, b.restNorm.length === b.curPos.length ? b.restNorm : null);
         b.dirty = false;
         b.settled = true;
       } else {
@@ -2386,14 +2500,12 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
     for (const rc of rcs) {
       for (const mi of rc.meshInstances || []) {
         const mesh = mi.mesh;
-        if (!mesh || typeof mesh.getPositions !== 'function') continue;
-        const posArr = [];
-        const normArr = [];
-        const idxArr = [];
-        const vCount = mesh.getPositions(posArr);
-        if (!vCount || posArr.length < 9) continue;
-        mesh.getNormals(normArr);
-        mesh.getIndices(idxArr);
+        const prep = prepareDeformableMesh(mesh);
+        if (!prep || prep.vCount < 3) continue;
+        const posArr = prep.restPos;
+        const normArr = prep.restNorm;
+        const idxArr = prep.indices || [];
+        const vCount = prep.vCount;
 
         // Disable frustum culling so pillows remain visible when tossed across rooms!
         mi.cull = false;
@@ -2880,9 +2992,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       curN[vi * 3 + 2] = lu * uz + lv * vz + ln * nz;
     }
 
-    pil.mesh.setPositions(cur);
-    pil.mesh.setNormals(curN);
-    pil.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+    writeDeformableMesh(pil.mesh, cur, curN);
   }
 
   function updateBounds(pil) {
@@ -3119,9 +3229,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         pil.squish[k] = 1.0;
       }
       pil.curPos.set(pil.restPos);
-      pil.mesh.setPositions(pil.curPos);
-      if (pil.restNorm.length === pil.curPos.length) pil.mesh.setNormals(pil.restNorm);
-      pil.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+      writeDeformableMesh(pil.mesh, pil.curPos, pil.restNorm.length === pil.curPos.length ? pil.restNorm : null);
       pil.awake = false;
       pil.moved = false;
       pil.stillTime = 0;
@@ -3456,14 +3564,10 @@ function createSoftBedSystem(rootEntity, collisionGrid) {
     for (const rc of rcs) {
       for (const mi of rc.meshInstances || []) {
         const mesh = mi.mesh;
-        if (!mesh || typeof mesh.getPositions !== 'function') continue;
-        const posArr = [];
-        const normArr = [];
-        const idxArr = [];
-        const vCount = mesh.getPositions(posArr);
-        if (!vCount || posArr.length < 9) continue;
-        mesh.getNormals(normArr);
-        mesh.getIndices(idxArr);
+        const prep = prepareDeformableMesh(mesh);
+        if (!prep || prep.vCount < 3) continue;
+        const posArr = prep.restPos;
+        const vCount = prep.vCount;
         const node = mi.node || ent;
         const worldMat = node.getWorldTransform().clone();
         const aptU = new Float32Array(vCount);
@@ -3482,10 +3586,10 @@ function createSoftBedSystem(rootEntity, collisionGrid) {
           name: ent.name,
           mesh,
           vCount,
-          restPos: new Float32Array(posArr),
-          curPos: new Float32Array(posArr),
+          restPos: prep.restPos,
+          curPos: prep.curPos,
           dispY: new Float32Array(vCount),
-          indices: idxArr.length >= 3 ? new Uint32Array(idxArr) : null,
+          indices: prep.indices,
           aptU,
           aptW,
           topMask,
@@ -3545,11 +3649,10 @@ function createSoftBedSystem(rootEntity, collisionGrid) {
       }
       if (maxDelta > 0.00018) {
         anyMoving = true;
-        s.mesh.setPositions(s.curPos);
-        if (s.indices && typeof pc.calculateNormals === 'function') {
-          s.mesh.setNormals(pc.calculateNormals(s.curPos, s.indices));
-        }
-        s.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+        const norms = (s.indices && typeof pc.calculateNormals === 'function')
+          ? pc.calculateNormals(s.curPos, s.indices)
+          : null;
+        writeDeformableMesh(s.mesh, s.curPos, norms);
       }
     }
     settled = !anyMoving;
@@ -5133,22 +5236,23 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         for (const rc of rcs) {
           for (const mi of rc.meshInstances || []) {
             const m = mi.mesh;
-            if (!m || typeof m.getPositions !== 'function') continue;
-            const posArr = [];
-            const vc = m.getPositions(posArr);
-            if (!vc || posArr.length < 9) continue;
+            const prep = prepareDeformableMesh(m);
+            if (!prep || prep.vCount < 3) continue;
+            const posArr = prep.restPos;
             let mnY = Infinity, mxY = -Infinity;
             for (let vi = 1; vi < posArr.length; vi += 3) {
               if (posArr[vi] < mnY) mnY = posArr[vi];
               if (posArr[vi] > mxY) mxY = posArr[vi];
             }
+            const locH = Math.max(0.15, mxY - mnY);
             clothMeshes.push({
               mesh: m,
-              restPos: new Float32Array(posArr),
-              curPos: new Float32Array(posArr),
+              restPos: prep.restPos,
+              curPos: prep.curPos,
               minY: mnY,
               maxY: mxY,
-              h: Math.max(0.15, mxY - mnY),
+              h: locH,
+              ampScale: locH / 0.72,
             });
           }
         }
@@ -5685,15 +5789,15 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
                 const drop = Math.max(0, Math.min(1, (mxY - ry) * invH));
                 const flex = drop * drop;
                 // Secondary traveling hem ripple + quadratic gravity drape sway (clamped so coats never clip neighbors or wall!)
+                const sc = cm.ampScale || 1.0;
                 const rip = Math.sin(totalTime * 2.2 + ct.phase - drop * 2.6 + rx * 6.5) * 0.0055 * flex * fanDraft;
-                const du = Math.max(-0.024, Math.min(0.024, bendU * 0.34 * flex + rip * 0.45));
-                const dw = Math.max(-0.020, Math.min(0.008, bendW * 0.26 * flex + rip));
+                const du = Math.max(-0.024, Math.min(0.024, bendU * 0.34 * flex + rip * 0.45)) * sc;
+                const dw = Math.max(-0.020, Math.min(0.008, bendW * 0.26 * flex + rip)) * sc;
                 cp[i]     = rx + du;
-                cp[i + 1] = ry + (du * du + dw * dw) * 0.16;
+                cp[i + 1] = ry + (du * du + dw * dw) * (0.16 / Math.max(0.2, sc));
                 cp[i + 2] = rz + dw;
               }
-              cm.mesh.setPositions(cp);
-              cm.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+              writeDeformableMesh(cm.mesh, cp);
             }
           }
         } else {
@@ -6261,8 +6365,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
           cp[vi + 1] = py + ry;
           cp[vi + 2] = pz + (-rx * sy + dz * cy);
         }
-        sb.mesh.setPositions(cp);
-        sb.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+        writeDeformableMesh(sb.mesh, cp);
       } else if (drone.armL || drone.armR) {
         if (drone.armL) drone.armL.setLocalEulerAngles(0, -sweepDeg, -flapDeg);
         if (drone.armR) drone.armR.setLocalEulerAngles(0, sweepDeg, flapDeg);
