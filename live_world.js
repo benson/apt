@@ -1658,7 +1658,7 @@ function createSpatialSoundscape(collisionGrid) {
       const fridgeNear = falloff(camPos, sources.posFridge, 3.2);
       const airNear = Math.max(
         falloff(camPos, sources.posCoway, 3.4) * 0.7,
-        fanSpeedMode > 0 ? falloff(camPos, sources.posFan, 4.5) * (fanSpeedMode === 2 ? 0.95 : 0.42) : 0
+        fanSpeedMode > 0 ? falloff(camPos, sources.posFan, 4.5) * (fanSpeedMode >= 3 ? 1.15 : (fanSpeedMode === 2 ? 0.78 : 0.42)) : 0
       );
       const deskNear = falloff(camPos, sources.posDesk, 3.6);
       sources.street.g.gain.setTargetAtTime(0.05 + winNear * 0.14, now, 0.15);
@@ -1708,7 +1708,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
 
   const qp = new URLSearchParams(window.location.search);
   const bVar = qp.get('bensonVar');
-  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live52';
+  const url = bVar ? `./assets/flying_benson_${encodeURIComponent(bVar)}.glb?v=${Date.now()}` : './assets/flying_benson.glb?v=live68';
   const asset = new pc.Asset('flying-benson-glb', 'container', { url });
   asset.on('load', () => {
     try {
@@ -1737,7 +1737,9 @@ function buildFlyingBensonEntity(app, droneLayerId) {
           m.cull = pc.CULLFACE_NONE;
           m.metalness = 0.02;
           const isHead = (m.name || '').includes('head') || (rc.entity && rc.entity.name === 'benson_head');
-          m.gloss = m.glossInvert ? (isHead ? 0.92 : 0.84) : (isHead ? 0.08 : 0.16);
+          if (!isHead || !m.glossMap) {
+            m.gloss = m.glossInvert ? (isHead ? 0.62 : 0.84) : (isHead ? 0.38 : 0.16);
+          }
           // Crisp 2K trilinear mipmapped sampling + max anisotropy on the head so eyes & facial details stay silky smooth with ZERO missing/aliased pixels on mobile mirrors!
           if (m.diffuseMap) {
             if (isHead) {
@@ -1746,7 +1748,7 @@ function buildFlyingBensonEntity(app, droneLayerId) {
               m.diffuseMap.anisotropy = Math.min(8, app.graphicsDevice.maxAnisotropy || 4);
             }
             m.emissiveMap = m.diffuseMap;
-            const eGain = isHead ? 0.68 : 0.22;
+            const eGain = isHead ? 0.60 : 0.22;
             m.emissive.set(eGain, eGain, eGain);
           }
           m.update();
@@ -1760,10 +1762,10 @@ function buildFlyingBensonEntity(app, droneLayerId) {
           const vc = prep.vCount;
           const restPos = prep.restPos;
           const curPos = prep.curPos;
-          const px = 0.03985;
-          const py = 0.0188;
-          const pz = -0.03831;
-          const x0 = 0.025;
+          const px = 0.03928;
+          const py = 0.03483;
+          const pz = -0.02543;
+          const x0 = 0.026;
           const x1 = 0.056;
           const armIdx = [];
           const armSide = [];
@@ -1772,11 +1774,11 @@ function buildFlyingBensonEntity(app, droneLayerId) {
             const x = restPos[i * 3];
             const z = restPos[i * 3 + 2];
             const ax = Math.abs(x);
-            if (ax <= x0 || z >= 0.008) continue;
+            if (ax <= x0 || z >= 0.012) continue;
             const tx = Math.max(0, Math.min(1, (ax - x0) / (x1 - x0)));
             const wx = 0.5 - 0.5 * Math.cos(Math.PI * tx);
             // Smoothly feather lower armpit / rib zone toward torso so chest stays solid
-            const tz = z > -0.012 ? Math.max(0, Math.min(1, (0.008 - z) / 0.020)) : 1.0;
+            const tz = z > -0.008 ? Math.max(0, Math.min(1, (0.012 - z) / 0.020)) : 1.0;
             const wz = 0.5 - 0.5 * Math.cos(Math.PI * tz);
             const w = wx * wz;
             if (w > 0.002) {
@@ -2909,8 +2911,11 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       cm[k] = [tmpM.x, tmpM.y, tmpM.z];
     }
 
-    // 2) Compute smooth outward cloth surface frames `(u_tan, v_tan, n)` at every grid node
+    // 2) Compute smooth outward cloth surface frames `(u_tan, v_tan, n)` at every grid node:
+    //    - `nmOff[k]` is the EXACT 1-meter outward normal vector transformed into mesh-local space via `invWorldMat.transformVector`,
+    //      which preserves true physical pillow loft under KHR_mesh_quantization (meshopt) instead of deflating by ~32,767x!
     const nm = new Array(nP);
+    const nmOff = new Array(nP);
     const um = new Array(nP);
     for (let ix = 0; ix < NX; ix++) {
       const xm = ix > 0 ? ix - 1 : 0;
@@ -2918,6 +2923,29 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       for (let iy = 0; iy < NY; iy++) {
         const ym = iy > 0 ? iy - 1 : 0;
         const yp = iy + 1 < NY ? iy + 1 : NY - 1;
+        const k = ix * NY + iy;
+
+        // 2a) True isotropic apartment-meter cloth normal -> mesh-local 1m displacement vector (`nmOff[k]`)
+        const aXm = p[xm * NY + iy], aXp = p[xp * NY + iy];
+        const aYm = p[ix * NY + ym], aYp = p[ix * NY + yp];
+        const aux = aXp[0] - aXm[0], auy = aXp[1] - aXm[1], auz = aXp[2] - aXm[2];
+        const avx = aYp[0] - aYm[0], avy = aYp[1] - aYm[1], avz = aYp[2] - aYm[2];
+        let anx = auy * avz - auz * avy;
+        let any = auz * avx - aux * avz;
+        let anz = aux * avy - auy * avx;
+        const anLen = Math.hypot(anx, any, anz);
+        if (anLen > 1e-6) {
+          anx /= anLen; any /= anLen; anz /= anLen;
+          l2w(anx, any, anz, tmpW);
+          pil.invWorldMat.transformVector(tmpW, tmpM);
+          nmOff[k] = [tmpM.x, tmpM.y, tmpM.z];
+          if (!pil.lastNormsOff) pil.lastNormsOff = new Array(nP);
+          pil.lastNormsOff[k] = nmOff[k];
+        } else {
+          nmOff[k] = (pil.lastNormsOff && pil.lastNormsOff[k]) || [0, 0, 0];
+        }
+
+        // 2b) Unit mesh-local tangent/normal frame for smooth UV-seam-preserving shading normals
         const pXm = cm[xm * NY + iy], pXp = cm[xp * NY + iy];
         const pYm = cm[ix * NY + ym], pYp = cm[ix * NY + yp];
         let dux = pXp[0] - pXm[0], duy = pXp[1] - pXm[1], duz = pXp[2] - pXm[2];
@@ -2928,7 +2956,6 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
         let ny = duz * dvx - dux * dvz;
         let nz = dux * dvy - duy * dvx;
         const nLen = Math.hypot(nx, ny, nz);
-        const k = ix * NY + iy;
         um[k] = [dux, duy, duz];
         if (nLen > 1e-6) {
           nx /= nLen; ny /= nLen; nz /= nLen;
@@ -2961,18 +2988,23 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       const my = p00[1] * w00 + p01[1] * w01 + p10[1] * w10 + p11[1] * w11;
       const mz = p00[2] * w00 + p01[2] * w01 + p10[2] * w10 + p11[2] * w11;
 
+      const o00 = nmOff[i00], o01 = nmOff[i01], o10 = nmOff[i10], o11 = nmOff[i11];
+      const ox = o00[0] * w00 + o01[0] * w01 + o10[0] * w10 + o11[0] * w11;
+      const oy = o00[1] * w00 + o01[1] * w01 + o10[1] * w10 + o11[1] * w11;
+      const oz = o00[2] * w00 + o01[2] * w01 + o10[2] * w10 + o11[2] * w11;
+      const sq = sqArr[i00] * w00 + sqArr[i01] * w01 + sqArr[i10] * w10 + sqArr[i11] * w11;
+      const ext = zOff * sq;
+
+      cur[vi * 3]     = mx + ox * ext;
+      cur[vi * 3 + 1] = my + oy * ext;
+      cur[vi * 3 + 2] = mz + oz * ext;
+
       const n00 = nm[i00], n01 = nm[i01], n10 = nm[i10], n11 = nm[i11];
       let nx = n00[0] * w00 + n01[0] * w01 + n10[0] * w10 + n11[0] * w11;
       let ny = n00[1] * w00 + n01[1] * w01 + n10[1] * w10 + n11[1] * w11;
       let nz = n00[2] * w00 + n01[2] * w01 + n10[2] * w10 + n11[2] * w11;
       const nLen = Math.hypot(nx, ny, nz) || 1.0;
       nx /= nLen; ny /= nLen; nz /= nLen;
-      const sq = sqArr[i00] * w00 + sqArr[i01] * w01 + sqArr[i10] * w10 + sqArr[i11] * w11;
-      const ext = zOff * sq;
-
-      cur[vi * 3]     = mx + nx * ext;
-      cur[vi * 3 + 1] = my + ny * ext;
-      cur[vi * 3 + 2] = mz + nz * ext;
 
       // Rotate original smooth studio normal into deformed local cell frame (eliminates faceted UV-seam creases!)
       const u00 = um[i00], u01 = um[i01], u10 = um[i10], u11 = um[i11];
@@ -3044,7 +3076,7 @@ function createPillowRagdollSystem(app, rootEntity, cameraEntity, collisionGrid,
       }
       if (tmin <= tmax && tmax >= 0.10) {
         const t = tmin >= 0.10 ? tmin : tmax;
-        if (t < bestT && t <= 5.5) {
+        if (t < bestT && t <= 2.15) {
           bestT = t;
           best = {
             id: 'pillow',
@@ -3746,7 +3778,7 @@ function createSoccerBallSystem(rootEntity, cameraEntity, collisionGrid, sound) 
   function pickByRay(originW, dirW) {
     tmpToBall.sub2(posW, originW);
     const t = tmpToBall.dot(dirW);
-    if (t < 0.12 || t > 5.0) return null;
+    if (t < 0.12 || t > 2.35) return null;
     const d2 = tmpToBall.lengthSq() - t * t;
     if (d2 <= (R + 0.06) * (R + 0.06)) {
       return { id: 'soccer', dist: t, label: 'click · kick soccer ball' };
@@ -4423,7 +4455,14 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       if ((m.name.startsWith('win_daylight_') || m.name === 'ext_sky_W' || m.name === 'ext_sky_E') && !winMats.includes(m)) {
         winMats.push(m);
       }
-      if (m.name.startsWith('win_daylight_') || m.name.startsWith('ext_')) {
+      if (
+        m.name.startsWith('win_daylight_') ||
+        m.name.startsWith('ext_') ||
+        m.name === 'fan_liv_bulb' ||
+        m.name === 'fan_off_bulb' ||
+        m.name === 'fan_bed_bulb' ||
+        m.name === 'glow_bulb'
+      ) {
         isGlassOrExt = true;
       }
     }
@@ -4785,19 +4824,20 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     // Ray must approach the FRONT face of the OLED screen
     if (denom >= -1e-4) return null;
     const t = ((TV_SCR_U - oL[0]) * TV_SCR_NU + (TV_SCR_W - oL[2]) * TV_SCR_NW) / denom;
-    if (t < 0.12 || t > 5.5) return null;
+    if (t < 0.12 || t > 3.1) return null;
     const hu = oL[0] + dL[0] * t;
     const hy = oL[1] + dL[1] * t;
     const hw = oL[2] + dL[2] * t;
-    // Tight vertical bounds: ONLY the OLED panel (`Y = 0.680..1.318`), never the soundbar or console below!
-    if (hy < 0.680 || hy > 1.318) return null;
+    // Tight vertical bounds: ONLY the OLED panel (synced with NB3 lower console shift!), never the soundbar or console below!
+    const yShift = (typeof window !== 'undefined' && window.__nb3TvShiftY) || 0;
+    if (hy < 0.680 + yShift || hy > 1.318 + yShift) return null;
     const lx = (hu - TV_SCR_U) * TV_SCR_RU + (hw - TV_SCR_W) * TV_SCR_RW;
     if (Math.abs(lx) > 0.592) return null;
     return { id: 'tv', dist: t, label: 'click · switch tv (spotify / league / fire / off)' };
   }
 
   // Exact ray-cylinder intersection against the 34" AOC 1500R curved monitor (`uw_screen_curve`) for live clickable bensonperry.com links!
-  const MON_CX = 2.84;
+  const MON_CX = 2.71;
   const MON_R = 1.50;
   const MON_W_CENTER = -1.087; // mon_cz (-1.105) + 0.018
   const MON_CYL_W = MON_W_CENTER + MON_R; // cylinder axis at +W
@@ -4821,7 +4861,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     const sq = Math.sqrt(disc);
     // Check both roots for the back-concave side of the cylinder (w < MON_CYL_W)
     for (const t of [(-B - sq) / (2 * A), (-B + sq) / (2 * A)]) {
-      if (t < 0.12 || t > 3.8) continue;
+      if (t < 0.12 || t > 2.2) continue;
       const hx = oL[0] + dL[0] * t;
       const hy = oL[1] + dL[1] * t;
       const hz = oL[2] + dL[2] * t;
@@ -4845,24 +4885,23 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   }
 
   const interactables = [
-    { id: 'living_lamp', label: 'click · toggle living floor lamp', posW: toW(-5.80, 1.36, 1.44), radius: 0.25, maxDist: 4.5 },
-    { id: 'office_lamp', label: 'click · toggle office floor lamp', posW: toW(1.75, 1.44, -1.11), radius: 0.24, maxDist: 4.5 },
-    { id: 'bedroom_lamp', label: 'click · toggle bedroom corner lamp', posW: toW(7.66, 0.92, 1.50), radius: 0.22, maxDist: 4.5 },
-    { id: 'happylight', label: 'click · toggle verilux happylight', posW: toW(3.70, 0.89, -0.80), radius: 0.20, maxDist: 4.0 },
-    { id: 'monitors', label: 'click · toggle office monitors on/off', posW: toW(3.52, 1.16, -1.04), radius: 0.22, maxDist: 3.8 },
-    { id: 'hue_bars', label: 'click · toggle philips hue bars', posW: toW(2.74, 0.77, -1.24), radius: 0.16, maxDist: 4.0 },
-    { id: 'hue_bars', label: 'click · toggle philips hue bars', posW: toW(3.30, 0.77, -1.24), radius: 0.16, maxDist: 4.0 },
-    { id: 'bath_lamp', label: 'click · toggle bathroom vanity light', posW: toW(0.24, 2.02, -1.04), radius: 0.26, maxDist: 3.6 },
-    { id: 'hall_mirror_lamp', label: 'click · toggle hallway mirror led', posW: toW(0.10, 1.24, 0.32), radius: 0.15, maxDist: 3.6 },
-    { id: 'echo_dot', label: 'click · ping amazon echo dot', posW: toW(7.575, 0.81, 1.385), radius: 0.16, maxDist: 3.8 },
-    { id: 'tidbyt', label: 'click · tap tidbyt background', posW: toW(-3.83, 1.60, -0.78), radius: 0.17, maxDist: 3.8 },
-    { id: 'vinyl', label: 'click · swap vinyl cover (spotify)', posW: toW(-4.18, 1.22, -0.88), radius: 0.20, maxDist: 3.8 },
+    { id: 'living_lamp', label: 'click · toggle living floor lamp', posW: toW(-5.80, 1.36, 1.44), radius: 0.25, maxDist: 2.35 },
+    { id: 'office_lamp', label: 'click · toggle office floor lamp', posW: toW(1.75, 1.44, -1.11), radius: 0.24, maxDist: 2.35 },
+    { id: 'bedroom_lamp', label: 'click · toggle bedroom corner lamp', posW: toW(7.66, 0.92, 1.50), radius: 0.22, maxDist: 2.35 },
+    { id: 'happylight', label: 'click · toggle verilux happylight', posW: toW(3.47, 0.89, -0.78), radius: 0.20, maxDist: 2.15 },
+    { id: 'monitors', label: 'click · toggle office monitors on/off', posW: toW(3.35, 1.16, -1.04), radius: 0.22, maxDist: 2.2 },
+    { id: 'hue_bars', label: 'click · toggle philips hue bars', posW: toW(2.61, 0.77, -1.24), radius: 0.16, maxDist: 2.15 },
+    { id: 'hue_bars', label: 'click · toggle philips hue bars', posW: toW(3.16, 0.77, -1.24), radius: 0.16, maxDist: 2.15 },
+    { id: 'bath_lamp', label: 'click · toggle bathroom vanity light', posW: toW(0.24, 2.02, -1.04), radius: 0.26, maxDist: 2.35 },
+    { id: 'echo_dot', label: 'click · ping amazon echo dot', posW: toW(7.575, 0.81, 1.385), radius: 0.16, maxDist: 2.15 },
+    { id: 'tidbyt', label: 'click · tap tidbyt background', posW: toW(-3.83, 1.60, -0.78), radius: 0.17, maxDist: 2.15 },
+    { id: 'vinyl', label: 'click · swap vinyl cover (spotify)', posW: toW(-4.18, 1.22, -0.88), radius: 0.20, maxDist: 2.15 },
     // Wall light switches (Living entry at shifted U=-2.85, Kitchen under-cabinet right of sink, Office, Bedroom around corner facing plant!)
-    { id: 'ceil_living', label: 'click · toggle living ceiling light', posW: toW(-2.85, 1.24, 1.59), radius: 0.14, maxDist: 3.6 },
-    { id: 'ceil_kitchen_uc', label: 'click · toggle kitchen under-cabinet lights', posW: toW(-0.87, 1.24, 0.215), radius: 0.15, maxDist: 3.6 },
-    { id: 'ceil_kitchen_ceil', label: 'click · toggle kitchen overhead light', posW: toW(-2.05, 2.75, -0.15), radius: 0.22, maxDist: 4.5 },
-    { id: 'ceil_office', label: 'click · toggle office ceiling light', posW: toW(3.94, 1.24, 0.32), radius: 0.14, maxDist: 3.6 },
-    { id: 'ceil_bedroom', label: 'click · toggle bedroom ceiling light', posW: toW(4.46, 1.24, 0.455), radius: 0.15, maxDist: 3.6 },
+    { id: 'ceil_living', label: 'click · toggle living ceiling light', posW: toW(-2.85, 1.24, 1.59), radius: 0.14, maxDist: 1.95 },
+    { id: 'ceil_kitchen_uc', label: 'click · toggle kitchen under-cabinet lights', posW: toW(-0.87, 1.24, 0.215), radius: 0.15, maxDist: 1.95 },
+    { id: 'ceil_kitchen_ceil', label: 'click · toggle kitchen overhead light', posW: toW(-2.05, 2.75, -0.15), radius: 0.22, maxDist: 2.9 },
+    { id: 'ceil_office', label: 'click · toggle office ceiling light', posW: toW(3.94, 1.24, 0.32), radius: 0.14, maxDist: 1.95 },
+    { id: 'ceil_bedroom', label: 'click · toggle bedroom ceiling light', posW: toW(4.46, 1.24, 0.455), radius: 0.15, maxDist: 1.95 },
   ];
 
   // Unified geometric ray picker for ALL 3 ceiling fan + light fixtures (Living, Office, Bedroom):
@@ -4895,7 +4934,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         const t0 = (-B - s) / (2.0 * A);
         const t1 = (-B + s) / (2.0 * A);
         const tHit = t0 > 0.12 ? t0 : t1;
-        if (tHit > 0.12 && tHit < 6.0 && tHit < bestT) {
+        if (tHit > 0.12 && tHit < 3.4 && tHit < bestT) {
           bestT = tHit;
           best = { id: fx.lightId, dist: tHit, label: `click · toggle ${fx.name} ceiling light` };
         }
@@ -4903,7 +4942,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       // 2) Test horizontal fan blade plane at y = 2.556 (annulus r in [0.13, bladeR])
       if (Math.abs(dL[1]) > 1e-4) {
         const tPl = (2.556 - oL[1]) / dL[1];
-        if (tPl > 0.12 && tPl < 6.2 && tPl < bestT) {
+        if (tPl > 0.12 && tPl < 3.5 && tPl < bestT) {
           const hu = oL[0] + dL[0] * tPl;
           const hw = oL[2] + dL[2] * tPl;
           const r = Math.hypot(hu - fx.u, hw - fx.w);
@@ -4958,6 +4997,24 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       }
     }
     return false;
+  }
+
+  // Direct click on the hallway mirror LED face (`U ∈ [0.195, 1.185], Y ∈ [0.115, 2.105], W = 0.338`) toggles the mirror LED on/off!
+  function pickHallMirrorByRay(originW, dirW) {
+    if (!collisionGrid || !collisionGrid.R_w2l) return null;
+    const oL = [0, 0, 0], dL = [0, 0, 0];
+    toL(originW, oL);
+    toL(dirW, dL);
+    // Must approach hallway mirror from hallway side (+W looking toward -W)
+    if (dL[2] >= -1e-4) return null;
+    const t = (0.338 - oL[2]) / dL[2];
+    if (t < 0.14 || t > 2.2) return null;
+    const hu = oL[0] + dL[0] * t;
+    const hy = oL[1] + dL[1] * t;
+    if (hu >= 0.195 && hu <= 1.185 && hy >= 0.115 && hy <= 2.105) {
+      return { id: 'hall_mirror_lamp', dist: t, label: 'click · toggle hallway mirror led' };
+    }
+    return null;
   }
 
   function pickInteractableByRay(origin, dir) {
@@ -5018,6 +5075,11 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     if (blHit && blHit.dist < bestT && !isRayBlockedByWall(origin, dir, blHit.dist)) {
       bestT = blHit.dist;
       best = blHit;
+    }
+    const mirHit = pickHallMirrorByRay(origin, dir);
+    if (mirHit && mirHit.dist < bestT && !isRayBlockedByWall(origin, dir, mirHit.dist)) {
+      bestT = mirHit.dist;
+      best = mirHit;
     }
     return best;
   }
@@ -5157,12 +5219,8 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   }
   const fanNodes = fanEntries.map((e) => e.ent);
 
-  // Interactive Hinged Bathroom Door (`anim_bath_door*`, reparented onto true left-jamb hinge pivot at U=-0.566, W=0.252)
-  const bathDoorNodes = [];
-  for (const name of ['anim_bath_door', 'anim_bath_door_s0', 'anim_bath_door_s1', 'anim_bath_door_s2', 'anim_bath_door_s3']) {
-    const ent = rootEntity.findByName(name);
-    if (ent) bathDoorNodes.push(ent);
-  }
+  // Interactive Hinged Bathroom Door (`anim_bath_door*` including over-door towel rack & hanging towels, reparented onto left-jamb hinge pivot at U=-0.566, W=0.252)
+  const bathDoorNodes = rootEntity.find((e) => typeof e.name === 'string' && e.name.startsWith('anim_bath_door'));
   const bathDoorBases = [];
   const bathDoorPiv = reparentToAptPivot(bathDoorNodes, 'bath-door-hinge-pivot', -0.566, 0.0, 0.252);
   if (bathDoorPiv) bathDoorBases.push(bathDoorPiv);
@@ -5196,7 +5254,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     if (Math.abs(denom) < 1e-4) return null;
     const px = -0.566 + 0.018 * nx, pz = 0.252 + 0.018 * nz;
     const t = ((px - oL[0]) * nx + (pz - oL[2]) * nz) / denom;
-    if (t < 0.14 || t > 3.6) return null;
+    if (t < 0.14 || t > 2.1) return null;
     const hu = oL[0] + dL[0] * t;
     const hy = oL[1] + dL[1] * t;
     const hw = oL[2] + dL[2] * t;
@@ -5402,21 +5460,23 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     )
   );
   const fanAngles = { living: 0, office: 0, bedroom: 0 };
-  const fanRoomSpeeds = { living: 1, office: 1, bedroom: 1 };
-  let fanSpeedMode = 1;
+  const fanRoomSpeeds = { living: 2, office: 2, bedroom: 2 };
+  const FAN_SPEED_NAMES = ['off', 'low', 'medium', 'turbo'];
+  const FAN_DEG_PER_SEC = [0.0, 95.0, 210.0, 420.0];
+  let fanSpeedMode = 2;
   let lastFanShadowMs = 0;
   const tmpCamLocal = [0, 0, 0];
   function cycleFan(room = null) {
     if (room && room in fanRoomSpeeds) {
-      fanRoomSpeeds[room] = (fanRoomSpeeds[room] + 1) % 3;
+      fanRoomSpeeds[room] = (fanRoomSpeeds[room] + 1) % 4;
       fanSpeedMode = Math.max(fanRoomSpeeds.living, fanRoomSpeeds.office, fanRoomSpeeds.bedroom);
-      return ['off', 'lazy', 'breezy'][fanRoomSpeeds[room]];
+      return FAN_SPEED_NAMES[fanRoomSpeeds[room]];
     }
-    fanSpeedMode = (fanSpeedMode + 1) % 3;
+    fanSpeedMode = (fanSpeedMode + 1) % 4;
     fanRoomSpeeds.living = fanSpeedMode;
     fanRoomSpeeds.office = fanSpeedMode;
     fanRoomSpeeds.bedroom = fanSpeedMode;
-    return ['off', 'lazy', 'breezy'][fanSpeedMode];
+    return FAN_SPEED_NAMES[fanSpeedMode];
   }
 
   // Interactive Venetian Blinds on ALL 4 windows (`win0`, `win1`, `winE_N`, `winE_S`)
@@ -5446,7 +5506,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     for (const b of blinds) {
       if (Math.abs(dL[0]) < 1e-5) continue;
       const t = (b.u - oL[0]) / dL[0];
-      if (t < 0.20 || t > 6.5 || t >= bestT) continue;
+      if (t < 0.20 || t > 2.6 || t >= bestT) continue;
       const hy = oL[1] + dL[1] * t;
       const hw = oL[2] + dL[2] * t;
       if (hy >= b.y0 && hy <= b.y1 && hw >= b.w0 && hw <= b.w1) {
@@ -5471,17 +5531,17 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   }
 
   // Interactive Rollable & Spinnable Office Desk Chair (`phys_chair_base` + `phys_chair_seat`,
-  // reparented onto true floor hydraulic-shaft pivots at (3.14, 0, -0.18) so meshopt recentering NEVER drops it through the floor!)
+  // reparented onto true floor hydraulic-shaft pivots at (2.98, 0, -0.18) so spinning stays dead-on the gas piston!)
   const rawChairBase = rootEntity.findByName('phys_chair_base');
   const rawChairSeat = rootEntity.findByName('phys_chair_seat');
-  const chairBasePiv = rawChairBase ? reparentToAptPivot([rawChairBase], 'chair-base-pivot', 3.14, 0.0, -0.18) : null;
-  const chairSeatPiv = rawChairSeat ? reparentToAptPivot([rawChairSeat], 'chair-seat-pivot', 3.14, 0.0, -0.18) : null;
+  const chairBasePiv = rawChairBase ? reparentToAptPivot([rawChairBase], 'chair-base-pivot', 2.98, 0.0, -0.18) : null;
+  const chairSeatPiv = rawChairSeat ? reparentToAptPivot([rawChairSeat], 'chair-seat-pivot', 2.98, 0.0, -0.18) : null;
   const chairBaseEnt = chairBasePiv ? chairBasePiv.ent : rawChairBase;
   const chairSeatEnt = chairSeatPiv ? chairSeatPiv.ent : rawChairSeat;
   const chairState = {
     exists: Boolean(chairBaseEnt && chairSeatEnt),
-    u: 3.14, w: -0.18,
-    homeU: 3.14, homeW: -0.18,
+    u: 2.98, w: -0.18,
+    homeU: 2.98, homeW: -0.18,
     vu: 0, vw: 0,
     baseYaw: 0,
     seatYaw: 0,
@@ -5515,7 +5575,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     const dy = 0.68 - oL[1];
     const dz = chairState.w - oL[2];
     const t = dx * dL[0] + dy * dL[1] + dz * dL[2];
-    if (t < 0.20 || t > 5.0) return null;
+    if (t < 0.20 || t > 2.25) return null;
     const hu = oL[0] + dL[0] * t;
     const hy = oL[1] + dL[1] * t;
     const hw = oL[2] + dL[2] * t;
@@ -5594,7 +5654,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
   }
 
   // Assign logical peg U positions & depth layers to dangling coats for live jacket-vs-jacket collision!
-  const coatPegU = { anim_coat_greenflan: -2.67, anim_coat_redflan: -2.49, anim_coat_puffer: -2.30 };
+  const coatPegU = { anim_coat_greenflan: -2.645, anim_coat_redflan: -2.500, anim_coat_puffer: -2.355 };
   const coatBodies = danglingCoats
     .filter((ct) => !ct.isHat && coatPegU[ct.name] !== undefined)
     .map((ct) => { ct.pegU = coatPegU[ct.name]; return ct; })
@@ -5728,7 +5788,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
     }
     if (danglingCoats.length > 0 && cameraEntity) {
       const cPos = cameraEntity.getPosition();
-      const fanDraft = fanSpeedMode === 2 ? 1.85 : (fanSpeedMode === 1 ? 1.15 : 0.65);
+      const fanDraft = fanSpeedMode >= 3 ? 2.4 : (fanSpeedMode === 2 ? 1.65 : (fanSpeedMode === 1 ? 1.15 : 0.65));
       for (const ct of danglingCoats) {
         // Gentle pendulum drift + physical brush-past nudge when camera flies close to the coat rack!
         const wPos = ct.ent.getPosition();
@@ -5759,7 +5819,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         const armLen = 0.34;
         const hemA = a.pegU + Math.sin((a.az * Math.PI) / 180.0) * armLen;
         const hemB = b.pegU + Math.sin((b.az * Math.PI) / 180.0) * armLen;
-        const minSep = 0.168;
+        const minSep = 0.132;
         if (hemA + minSep > hemB) {
           const overlap = (hemA + minSep) - hemB;
           const pushDeg = (overlap * 0.52 / armLen) * (180.0 / Math.PI);
@@ -5823,7 +5883,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
         const sp = fanRoomSpeeds[rk] || 0;
         if (sp > 0) {
           anySpinning = true;
-          const degPerSec = sp === 1 ? 38.0 : 125.0;
+          const degPerSec = FAN_DEG_PER_SEC[sp] || 0.0;
           fanAngles[rk] = (fanAngles[rk] + degPerSec * safeDt) % 360.0;
         }
       }
@@ -5961,17 +6021,17 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       const wPortLe = lightMap.get('day-west-sky');
       if (wPortLe && wPortLe.light) {
         wPortLe.light.color = wPortLe.light.color.set(wSkyR, wSkyG, wSkyB);
-        wPortLe.light.intensity = wSkyBase * livBlindAvg * 1.65;
+        wPortLe.light.intensity = wSkyBase * livBlindAvg * 0.44;
       }
       const ePortLe = lightMap.get('day-east-sky');
       if (ePortLe && ePortLe.light) {
         ePortLe.light.color = ePortLe.light.color.set(eSkyR, eSkyG, eSkyB);
-        ePortLe.light.intensity = eSkyBase * bedBlindAvg * 1.65;
+        ePortLe.light.intensity = eSkyBase * bedBlindAvg * 0.44;
       }
 
       // 3) Real Outside Shadow-Casting Sunbeams (512px soft window shafts — BOTH stay permanently active on desktop -> ZERO popping, baked ONCE!)
-      const sunWInt = (2.85 * pureDay * westSunDir + 1.45 * effDusk * westSunDir) * cloudAtten * livBlindAvg;
-      const sunEInt = (2.40 * pureDay * eastSunDir + 0.20 * effDusk * eastSunDir) * cloudAtten * bedBlindAvg;
+      const sunWInt = (1.55 * pureDay * westSunDir + 1.15 * effDusk * westSunDir) * cloudAtten * livBlindAvg;
+      const sunEInt = (1.35 * pureDay * eastSunDir + 0.20 * effDusk * eastSunDir) * cloudAtten * bedBlindAvg;
       const sunR = 1.00;
       const sunG = 0.94 * pureDay + 0.52 * effDusk + 0.40 * effNight;
       const sunB = 0.82 * pureDay + 0.22 * effDusk + 0.60 * effNight;
@@ -6465,7 +6525,7 @@ export function createLiveWorld(app, rootEntity, cameraEntity, collisionGrid, pr
       chairPos: () => ({ u: chairState.u, w: chairState.w, seatYaw: chairState.seatYaw }),
       sidewalkWalkers: sidewalkWalkers.count(),
       sunClockHands: Boolean(sunBase.h && sunBase.m && sunBase.s),
-      fanSpeed: ['off', 'lazy', 'breezy'][fanSpeedMode],
+      fanSpeed: FAN_SPEED_NAMES[fanSpeedMode] || 'medium',
       fanRoomSpeeds: { ...fanRoomSpeeds },
       ceilState: { ...ceilState },
       bathDoorOpen,

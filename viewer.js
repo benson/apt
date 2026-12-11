@@ -1,5 +1,5 @@
 import * as pc from './vendor/playcanvas.mjs';
-import { createLiveWorld } from './live_world.js?v=live52';
+import { createLiveWorld } from './live_world.js?v=live70';
 
 const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 const isInAppBrowser = /Instagram|FBAN|FBAV|TikTok|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|MicroMessenger|wv\)|; wv/i.test(UA);
@@ -17,6 +17,7 @@ const els = {
   loadingOverlay: document.getElementById('loading-overlay'),
   loadingBar: document.getElementById('loading-bar'),
   loadingStatus: document.getElementById('loading-status'),
+  nb3Toggle: document.getElementById('nb3-toggle'),
   soundToggle: document.getElementById('sound-toggle'),
   fidelityToggle: document.getElementById('fidelity-toggle'),
   fidelityPanel: document.getElementById('fidelity-panel'),
@@ -40,6 +41,7 @@ let studioEnvAtlas = null;
 let practicalLightsRoot = null;
 let liveClocks = null;
 let liveWorld = null;
+let nb3Demo = null;
 let lastPresence = null;
 let currentAsset = null;
 let sceneConfig = null;
@@ -186,14 +188,8 @@ function applyFidelity() {
   }
 }
 
-function setInteractPrompt(item) {
-  if (!els.interactPrompt) return;
-  if (item && item.label) {
-    els.interactPrompt.textContent = item.label;
-    els.interactPrompt.classList.remove('hidden');
-  } else {
-    els.interactPrompt.classList.add('hidden');
-  }
+function setInteractPrompt(_item) {
+  // Hover text removed — reticle/cursor color change indicates interactivity cleanly
 }
 
 function updateHintLine() {
@@ -1093,16 +1089,16 @@ function ensurePracticalRoomLights() {
       // [name, localU, localY, localW, r, g, b, intensity, range] — physically tight room ranges so GPU Clustered Lighting skips distant rooms with ZERO popping!
       // 1) Room ceiling fixtures & practical lamps (ALL turn to 0.0 when switched off!)
       ['lamp-living-west',  -5.45, 1.56,  0.85, 1.00, 0.86, 0.64, 0.72, 4.2],
-      ['ceil-living',       -4.75, 2.28,  0.20, 1.00, 0.92, 0.78, 0.92, 5.2],
+      ['ceil-living',       -4.75, 2.14,  0.20, 1.00, 0.92, 0.78, 0.92, 5.2],
       ['lamp-kitchen-uc',   -1.65, 1.44, -0.88, 1.00, 0.92, 0.78, 0.74, 3.6],
       ['ceil-kitchen',      -2.05, 2.58, -0.15, 1.00, 0.94, 0.84, 0.00, 4.2], // Off by default
       ['lamp-bath-vanity',   0.24, 1.98, -0.92, 1.00, 0.94, 0.84, 0.78, 2.0],
       ['lamp-hall-mirror',   0.69, 1.15,  0.42, 1.00, 0.97, 0.92, 0.58, 2.2],
       ['lamp-office-flr',    2.05, 1.54, -0.95, 1.00, 0.85, 0.62, 0.64, 2.2],
-      ['ceil-office',        2.76, 2.28, -0.10, 1.00, 0.92, 0.78, 0.88, 3.1],
+      ['ceil-office',        2.76, 2.14, -0.10, 1.00, 0.92, 0.78, 0.88, 3.1],
       ['lamp-happylight',    3.58, 0.92, -0.78, 1.00, 0.97, 0.90, 0.46, 1.5],
       ['lamp-bedroom-alc',   4.95, 2.15,  0.75, 1.00, 0.92, 0.80, 0.00, 3.0], // Controlled with bedroom ceiling
-      ['ceil-bedroom',       6.20, 2.28,  0.25, 1.00, 0.91, 0.76, 0.88, 4.5],
+      ['ceil-bedroom',       6.20, 2.14,  0.25, 1.00, 0.91, 0.76, 0.88, 4.5],
       ['lamp-bedroom-se',    7.42, 1.04,  1.32, 1.00, 0.82, 0.56, 0.68, 3.6],
       // 2) Twin horizontal Philips Hue Play Light Bars angled 45° back behind office monitors for soft wall-wash bias lighting!
       ['hue-bar-L',          2.74, 0.98, -1.20, 1.00, 0.66, 0.34, 0.62, 1.75],
@@ -1137,9 +1133,9 @@ function ensurePracticalRoomLights() {
       // [name, posU, posY, posW, tgtU, tgtY, tgtW, r, g, b, intensity, range, inner, outer]
       ['elec-tv',          -5.26, 1.00, -0.64, -4.40, 0.72,  1.05, 0.48, 0.72, 1.00, 0.42, 4.5, 52, 80],
       ['elec-monitors',     3.02, 1.08, -0.96,  3.02, 0.78,  0.35, 0.80, 0.88, 1.00, 0.44, 2.3, 52, 80],
-      // 2 Physical Window Sky Portals (tight room reach -> never touches opposite end of apartment!)
-      ['day-west-sky',     -6.06, 1.85,  0.12, -3.40, 1.10,  0.12, 0.90, 0.96, 1.00, 0.00, 6.2, 52, 84],
-      ['day-east-sky',      7.70, 1.80,  0.05,  5.20, 1.08,  0.05, 0.90, 0.96, 1.00, 0.00, 5.4, 52, 84],
+      // 2 Physical Window Sky Portals (soft wide falloff from window plane -> natural daylight wash, zero circular wall/ceiling blowout!)
+      ['day-west-sky',     -6.22, 1.65,  0.12, -3.40, 0.95,  0.12, 0.90, 0.96, 1.00, 0.00, 6.2, 26, 88],
+      ['day-east-sky',      7.82, 1.65,  0.05,  5.20, 0.95,  0.05, 0.90, 0.96, 1.00, 0.00, 5.4, 26, 88],
       // 2 Real Outside Shadow-Casting Sunbeams (positioned closer outside walls with tight 7m range -> crisper shafts + zero cluster overlap into other rooms!)
       ['sun-west-living',  -7.55, 3.18,  0.28, -4.15, 0.35,  0.15, 1.00, 0.95, 0.86, 0.00, 7.6, 28, 52],
       ['sun-east-bedroom',  9.15, 3.12,  0.10,  5.95, 0.45,  0.15, 1.00, 0.95, 0.86, 0.00, 7.0, 28, 52],
@@ -1233,7 +1229,7 @@ async function setViewMode(mode) {
     const rawHybridUrl = useMobileAsset
       ? './assets/apartment_mobile.glb'
       : ((sceneConfig && sceneConfig.hybridUrl) || './assets/apartment_desktop.glb');
-    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live48` : `${rawHybridUrl}?v=live48`;
+    const hybridUrl = rawHybridUrl.includes('?') ? `${rawHybridUrl}&v=live70` : `${rawHybridUrl}?v=live70`;
     setLoading(true, 'loading apartment…', 22);
     try {
       const fallbackBytes = useMobileAsset ? 7_021_000 : 12_651_368;
@@ -1246,6 +1242,7 @@ async function setViewMode(mode) {
       });
       setLoading(true, 'building scene…', 90);
       initLiveClocks(simRootEntity);
+      initNb3Demo(simRootEntity).catch((e) => console.warn('[nb3] demo init skipped:', e));
       liveWorld = createLiveWorld(app, simRootEntity, cameraEntity, collisionGrid, practicalLightsRoot, {
         keyLight: keyLightEntity,
         fillLight: fillLightEntity,
@@ -1277,6 +1274,222 @@ async function setViewMode(mode) {
       els.loadingOverlay?.addEventListener('click', () => window.location.reload(), { once: true });
     }
   }
+}
+
+async function loadImageTexture(device, url, { srgb = true, flipY = false, addressU = pc.ADDRESS_CLAMP_TO_EDGE, addressV = pc.ADDRESS_CLAMP_TO_EDGE } = {}) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(new Error(`Failed to load ${url}`));
+    img.src = url;
+  });
+  // PlayCanvas WebGPU copyExternalImageToTexture requires HTMLCanvasElement / ImageBitmap (not raw HTMLImageElement!)
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const tex = new pc.Texture(device, {
+    name: url,
+    width: w,
+    height: h,
+    format: srgb ? (pc.PIXELFORMAT_SRGBA8 ?? pc.PIXELFORMAT_RGBA8) : pc.PIXELFORMAT_RGBA8,
+    mipmaps: true,
+    minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR,
+    magFilter: pc.FILTER_LINEAR,
+    anisotropy: 8,
+    addressU,
+    addressV,
+    flipY,
+  });
+  tex.setSource(cv);
+  tex.upload();
+  return tex;
+}
+
+async function initNb3Demo(rootEntity) {
+  const bust = `v=${Date.now()}`;
+  const probe = await fetch(`./assets/nb3_demo/fridge_magnets_3d.glb?${bust}`, { method: 'HEAD' }).catch(() => null);
+  if (!probe || !probe.ok) {
+    if (els.nb3Toggle) els.nb3Toggle.style.display = 'none';
+    return;
+  }
+
+  const device = app.graphicsDevice;
+  const origMeshHides = [];
+  const matSwaps = [];
+
+  const allRenders = rootEntity.findComponents('render');
+  const findMeshInstances = (substr) => {
+    const out = [];
+    for (const r of allRenders) {
+      const eName = (r.entity && r.entity.name) || '';
+      for (const mi of r.meshInstances || []) {
+        const mName = (mi.material && mi.material.name) || '';
+        const nName = (mi.node && mi.node.name) || '';
+        if (eName === substr || mName === substr || nName === substr) {
+          out.push(mi);
+        }
+      }
+    }
+    return out;
+  };
+
+  // Load 3D depth-displaced + normal-mapped Nano Banana 3 relief GLBs (fridge top-door magnets, missing items & flush closet are baked natively in apartment_desktop.glb!)
+  const reliefSpecs = [
+    { key: 'mat_rad_front_art', url: `./assets/nb3_demo/rad_grille_3d.glb?${bust}`, name: 'nb3-rad-grille-3d', bump: 1.5 },
+    { key: 'art_office_bar_art', url: `./assets/nb3_demo/office_pebble_mosaic_3d.glb?${bust}`, name: 'nb3-office-pebble-3d', bump: 1.45 },
+    { key: 'art_bed_east_face_art', url: `./assets/nb3_demo/bed_face_relief_3d.glb?${bust}`, name: 'nb3-bed-face-3d', bump: 1.35 },
+  ];
+  const reliefEnts = await Promise.all(
+    reliefSpecs.map((rs) => loadGlbIntoEntity(rs.url, rs.name, rootEntity).catch(() => null))
+  );
+
+  // Ensure crisp normal intensity & hide original flat quads when NB3 is active
+  reliefSpecs.forEach((rs, idx) => {
+    const ent = reliefEnts[idx];
+    if (!ent) return;
+    for (const r of ent.findComponents('render')) {
+      for (const mi of r.meshInstances || []) {
+        if (mi.material) {
+          mi.material.bumpiness = rs.bump;
+          mi.material.update();
+        }
+      }
+    }
+    if (rs.key) {
+      for (const mi of findMeshInstances(rs.key)) {
+        origMeshHides.push(mi);
+      }
+    }
+  });
+
+  // Load Nano Banana 3 upgraded PBR textures (Batches 1–3: 24 materials + 4 full 3D relief GLBs = 28 upgrades!)
+  const swapSpecs = [
+    // Framed artworks & prints
+    { key: 'art_art_rad_L', diffuseUrl: `./assets/nb3_demo/rad_knight_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_art_rad_R', diffuseUrl: `./assets/nb3_demo/rad_moon_knight_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_art_rad_mid', diffuseUrl: `./assets/nb3_demo/rad_owl_mid_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_art_rad_top', diffuseUrl: `./assets/nb3_demo/rad_owl_top_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'mat_acorn_hummingbird', diffuseUrl: `./assets/nb3_demo/acorn_hummingbird_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_bed_head_art', diffuseUrl: `./assets/nb3_demo/bed_birds_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_hall_art_1', diffuseUrl: `./assets/nb3_demo/hall_art_1_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_hall_art_2', diffuseUrl: `./assets/nb3_demo/hall_art_2_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_hall_art_3', diffuseUrl: `./assets/nb3_demo/hall_art_3_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_hall_art_4', diffuseUrl: `./assets/nb3_demo/hall_art_4_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_hall_art_5', diffuseUrl: `./assets/nb3_demo/hall_art_5_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    { key: 'art_hall_art_6', diffuseUrl: `./assets/nb3_demo/hall_art_6_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    // Rugs, upholstery & bedding textiles (corduroy, blood rug, & acorn wood use authentic native PBR materials!)
+    { key: 'kilim_rug', diffuseUrl: `./assets/nb3_demo/yesrug_real_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/kilim_rug_normal.jpg?${bust}`, repeat: false, bumpiness: 1.35 },
+    { key: 'bed_olive_sheet', diffuseUrl: `./assets/nb3_demo/bed_olive_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/bed_olive_normal.jpg?${bust}`, repeat: true, bumpiness: 1.2 },
+    { key: 'bed_olive_pillow', diffuseUrl: `./assets/nb3_demo/bed_olive_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/bed_olive_normal.jpg?${bust}`, repeat: true, bumpiness: 1.2 },
+    { key: 'bed_duvet', diffuseUrl: `./assets/nb3_demo/bed_duvet_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/bed_duvet_normal.jpg?${bust}`, repeat: true, bumpiness: 1.25 },
+    { key: 'waffle_towel', diffuseUrl: `./assets/nb3_demo/waffle_towel_albedo.jpg?${bust}`, normalUrl: null, repeat: false, bumpiness: 1.0 },
+    // Core architectural floors, wood, tile & stone
+    { key: 'oak_floor', diffuseUrl: `./assets/nb3_demo/oak_floor_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/oak_floor_normal.jpg?${bust}`, repeat: true, bumpiness: 1.25 },
+    { key: 'walnut_wood', diffuseUrl: `./assets/nb3_demo/walnut_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/walnut_normal.jpg?${bust}`, repeat: true, bumpiness: 1.15 },
+    { key: 'desk_smooth_walnut', diffuseUrl: `./assets/nb3_demo/walnut_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/walnut_normal.jpg?${bust}`, repeat: true, bumpiness: 1.05 },
+    { key: 'subway_tile', diffuseUrl: `./assets/nb3_demo/subway_tile_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/subway_tile_normal.jpg?${bust}`, repeat: true, bumpiness: 1.3 },
+    { key: 'marble_floor', diffuseUrl: `./assets/nb3_demo/marble_floor_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/marble_floor_normal.jpg?${bust}`, repeat: true, bumpiness: 1.15 },
+    { key: 'marble_wall', diffuseUrl: `./assets/nb3_demo/marble_floor_albedo.jpg?${bust}`, normalUrl: `./assets/nb3_demo/marble_floor_normal.jpg?${bust}`, repeat: true, bumpiness: 1.05 },
+    { key: 'coffee_marble', diffuseUrl: `./assets/nb3_demo/coffee_marble_albedo.jpg?${bust}`, normalUrl: null, repeat: true, bumpiness: 1.0 },
+    { key: 'quartz_counter', diffuseUrl: `./assets/nb3_demo/quartz_counter_albedo.jpg?${bust}`, normalUrl: null, repeat: true, bumpiness: 1.0 },
+    { key: 'rattan_shade', diffuseUrl: `./assets/nb3_demo/rattan_shade_albedo.jpg?${bust}`, normalUrl: null, repeat: true, bumpiness: 1.15 },
+    { key: 'wicker_basket', diffuseUrl: `./assets/nb3_demo/rattan_shade_albedo.jpg?${bust}`, normalUrl: null, repeat: true, bumpiness: 1.15 },
+    { key: 'ext_brick_red', diffuseUrl: `./assets/nb3_demo/ext_brick_albedo.jpg?${bust}`, normalUrl: null, repeat: true, bumpiness: 1.1 },
+  ];
+
+  // Deduplicate texture loads when multiple materials share the same upgraded texture URL
+  const texCache = new Map();
+  const cachedTex = (url, opts) => {
+    const k = `${url}|${opts.srgb}|${opts.flipY}|${opts.addressU}`;
+    if (!texCache.has(k)) texCache.set(k, loadImageTexture(device, url, opts));
+    return texCache.get(k);
+  };
+
+  await Promise.all(
+    swapSpecs.map(async (spec) => {
+      const mis = findMeshInstances(spec.key);
+      const seen = new Set();
+      const mats = [];
+      for (const mi of mis) {
+        if (mi.material && !seen.has(mi.material)) {
+          seen.add(mi.material);
+          mats.push(mi.material);
+        }
+      }
+      if (!mats.length) return;
+      const orig = mats[0];
+      const origDiff = orig.diffuseMap || null;
+      const flipY = origDiff ? origDiff.flipY : false;
+      const addr = spec.repeat ? pc.ADDRESS_REPEAT : pc.ADDRESS_CLAMP_TO_EDGE;
+      const [nbDiff, nbNorm] = await Promise.all([
+        cachedTex(spec.diffuseUrl, { srgb: true, flipY, addressU: addr, addressV: addr }).catch(() => null),
+        spec.normalUrl
+          ? cachedTex(spec.normalUrl, { srgb: false, flipY, addressU: addr, addressV: addr }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (!nbDiff) return;
+      for (const mat of mats) {
+        matSwaps.push({
+          mat,
+          origDiffuse: mat.diffuseMap,
+          origNormal: mat.normalMap,
+          origBump: mat.bumpiness,
+          nbDiffuse: nbDiff,
+          nbNormal: nbNorm,
+          nbBump: spec.bumpiness,
+        });
+      }
+    })
+  );
+
+  // Old office closet door is now replaced natively in apartment_desktop.glb with the flush 2-door closet!
+  const idxSwaps = [];
+
+  let enabled = true;
+  const apply = (on) => {
+    enabled = Boolean(on);
+    for (const ent of reliefEnts) {
+      if (ent) ent.enabled = enabled;
+    }
+    for (const mi of origMeshHides) {
+      mi.visible = !enabled;
+    }
+    for (const sw of idxSwaps) {
+      const dst = sw.ib.lock();
+      dst.set(enabled ? sw.maskedIdx : sw.origIdx);
+      sw.ib.unlock();
+    }
+    for (const s of matSwaps) {
+      s.mat.diffuseMap = enabled ? s.nbDiffuse : s.origDiffuse;
+      if (s.nbNormal) {
+        s.mat.normalMap = enabled ? s.nbNormal : s.origNormal;
+        s.mat.bumpiness = enabled ? s.nbBump : s.origBump;
+      }
+      s.mat.update();
+    }
+    if (els.nb3Toggle) {
+      els.nb3Toggle.textContent = enabled ? 'nb3: on' : 'nb3: off';
+      els.nb3Toggle.setAttribute('aria-pressed', String(enabled));
+      els.nb3Toggle.classList.toggle('active', enabled);
+    }
+  };
+
+  nb3Demo = {
+    isEnabled: () => enabled,
+    setEnabled: apply,
+    toggle: () => {
+      apply(!enabled);
+      return enabled;
+    },
+  };
+  apply(true);
+  console.log('[nb3] Ready — 5 living room upgrades active (press N or click nb3 toggle to compare)');
 }
 
 async function urlExists(url) {
@@ -1679,6 +1892,12 @@ function bindUiControls() {
   };
   syncSoundLabel(false);
 
+  if (els.nb3Toggle) {
+    els.nb3Toggle.addEventListener('click', () => {
+      if (nb3Demo) nb3Demo.toggle();
+    });
+  }
+
   if (els.soundToggle) {
     els.soundToggle.addEventListener('click', () => {
       if (!liveWorld) {
@@ -1965,7 +2184,13 @@ async function init() {
       state.fov = nextFov;
       if (cameraEntity && cameraEntity.camera) cameraEntity.camera.fov = state.fov;
     }
-    if (els.soundToggle) {
+    if (els.nb3Toggle) {
+    els.nb3Toggle.addEventListener('click', () => {
+      if (nb3Demo) nb3Demo.toggle();
+    });
+  }
+
+  if (els.soundToggle) {
       const on = els.soundToggle.classList.contains('active');
       els.soundToggle.textContent = on ? 'sound on' : (window.innerWidth <= 640 ? 'sound' : 'sound off');
     }
